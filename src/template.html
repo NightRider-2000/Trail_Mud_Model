@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wet Trail Damage Model</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Plan: field-notebook tool. Slate-green paper, deep teal accent, separate traffic-light semantics.
+   Layout: verdict first, then inputs, then the hour-by-hour ribbon chart, then evidence. */
+:root{--bg:#eef1ec;--panel:#f9faf7;--ink:#17231f;--mute:#5b6b64;--line:#cfd7cf;--acc:#0e6a6a;--acc-ink:#ffffff;
+--ok:#2d7a3b;--warn:#b0741a;--bad:#b3261e;--frz:#4b6fa5;--okbg:#dcefd9;--warnbg:#f6e8c8;--badbg:#f6d9d5;--frzbg:#dbe5f4;
+--display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101815;--panel:#17211d;--ink:#e4ece7;--mute:#9bada5;--line:#2c3b35;--acc:#4fc3bd;--acc-ink:#062321;
+--ok:#6fcf80;--warn:#e3a94d;--bad:#ff8a80;--frz:#8fb2e8;--okbg:#1d3524;--warnbg:#3a2f16;--badbg:#44211e;--frzbg:#1c2b44;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101815;--panel:#17211d;--ink:#e4ece7;--mute:#9bada5;--line:#2c3b35;--acc:#4fc3bd;--acc-ink:#062321;
+--ok:#6fcf80;--warn:#e3a94d;--bad:#ff8a80;--frz:#8fb2e8;--okbg:#1d3524;--warnbg:#3a2f16;--badbg:#44211e;--frzbg:#1c2b44;color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--body)}
+h1,h2,h3{font-family:var(--display);line-height:1.1;margin:0;text-wrap:balance}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px 56px;display:flex;flex-direction:column;gap:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+<style>
+header .kicker{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+header h1{font-size:clamp(30px,7vw,48px);font-weight:800;margin:8px 0 6px}
+header p{margin:0;max-width:62ch;color:var(--mute)}
+</style>
+<div class="kicker">Live weather, soil survey and terrain · United States</div>
+<h1>Wet Trail Damage Model</h1>
+<p>Estimates when a trail surface is wet enough that tires rut and compact it. It is a heuristic water-balance model, checked against published wait-time rules. It is not a measurement of any real trail. Full description: <a href="https://github.com/NightRider-2000/Trail_Mud_Model#readme">README on GitHub</a>.</p>
+</header>
+
+<section id="area">
+<style>
+#area{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
+#area h2{font-size:22px;font-weight:800}
+#area form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end}
+#area label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+#area label.chk{flex-direction:row;align-items:center;gap:8px;min-height:44px}
+#area input[type=text],#area select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px;width:100%}
+#area input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+#srcSteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
+#srcSteps li{padding-left:22px;position:relative}
+#srcSteps li::before{content:"";position:absolute;left:4px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--line)}
+#srcSteps li[data-s="ok"]::before{background:var(--ok)}#srcSteps li[data-s="warn"]::before{background:var(--warn)}
+#srcSteps li[data-s="err"]::before{background:var(--bad)}#srcSteps li[data-s="run"]::before{background:var(--acc);animation:pulse 1s infinite alternate}
+@keyframes pulse{from{opacity:.3}to{opacity:1}}
+#areaSummary{display:flex;flex-wrap:wrap;gap:8px}
+#areaSummary span{font:500 13px var(--mono);padding:4px 10px;border-radius:99px;border:1px solid var(--line)}
+#areaSummary .ok{background:var(--okbg);border-color:var(--ok)}#areaSummary .warn{background:var(--warnbg);border-color:var(--warn)}
+#areaSummary .bad{background:var(--badbg);border-color:var(--bad)}#areaSummary .frozen{background:var(--frzbg);border-color:var(--frz)}
+table.trails{border-collapse:collapse;width:100%;min-width:860px;font-size:14px}
+table.trails th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;background:var(--bg);white-space:nowrap;cursor:pointer}
+table.trails td{padding:7px 6px;border-top:1px solid var(--line);vertical-align:top}
+table.trails td.n{text-align:right;font-family:var(--mono);white-space:nowrap}
+table.trails td small{display:block;color:var(--mute);font-size:12px}
+table.trails tr[data-level="ok"] td.st{background:var(--okbg)}table.trails tr[data-level="warn"] td.st{background:var(--warnbg)}
+table.trails tr[data-level="bad"] td.st{background:var(--badbg)}table.trails tr[data-level="frozen"] td.st{background:var(--frzbg)}
+table.trails button{border:1px solid var(--acc);background:transparent;color:var(--acc);border-radius:6px;padding:6px 10px;cursor:pointer;min-height:36px}
+.lv{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:5px;border:1px solid var(--ink)}
+.lv.green{background:#2d7a3b;border-radius:50%}.lv.white{background:#fff;border-radius:50%}.lv.blue{background:#1f5fbf}
+.lv.black{background:#111;transform:rotate(45deg) scale(.8)}.lv.dblack{background:#111;transform:rotate(45deg) scale(.8);box-shadow:9px -9px 0 #111;margin-right:14px}.lv.none{background:transparent;border-style:dashed;border-radius:50%}
+</style>
+<h2>Trails near a zip code</h2>
+<p class="hint">Enter a US zip code. The page finds mountain bike trails rated green or harder in OpenStreetMap, then pulls past and forecast weather, the USDA soil survey and terrain slope for each one, and runs the model. Nothing is typed in by hand. Bookmark the page with <code>?zip=12345</code> on the end to run it automatically.</p>
+<form id="areaForm">
+ <label>Zip code<input type="text" id="zip" inputmode="numeric" autocomplete="postal-code" placeholder="28712" maxlength="10"></label>
+ <label>Distance<select id="radius"><option value="15">15 miles</option><option value="30">30 miles</option><option value="60" selected>60 miles</option></select></label>
+ <label>Easiest rating to show<select id="minLevel"><option value="0">White (easiest) and up</option><option value="1" selected>Green and up</option><option value="2">Blue and up</option><option value="3">Black and up</option></select></label>
+ <label>Tree cover (applies to all)<select id="areaCanopy"></select></label>
+ <label class="chk"><input type="checkbox" id="incUnrated"> Include bike trails with no rating</label>
+ <label class="chk"><input type="checkbox" id="incUnnamed"> Include unnamed segments</label>
+ <button type="submit" class="btn" id="findBtn">Find trails</button>
+</form>
+<ul id="srcSteps" aria-live="polite"></ul>
+<div id="areaSummary"></div>
+<div class="tablewrap" id="trailWrap" hidden><table class="trails" id="trailTable"><thead><tr>
+ <th data-sort="name">Trail</th><th data-sort="level">Rating</th><th data-sort="dist" style="text-align:right">Miles</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
+ <th data-sort="rain" style="text-align:right">Rain, last 2 days</th><th data-sort="next" style="text-align:right">Next 2 days</th><th>Soil</th><th>Terrain</th><th></th></tr></thead><tbody></tbody></table></div>
+<p class="hint" id="coverNote">Coverage: OpenStreetMap is edited by volunteers. Many trails are missing, and only a minority of mapped bike paths carry a difficulty rating (near Brevard NC on 2026-12-05: about 235 rated ways out of about 2,100 bike-allowed paths within 60 miles). Ratings come from the <code>mtb:scale:imba</code> tag (the green-blue-black system) when present; otherwise from the European technical scale <code>mtb:scale</code>, converted by this page as S0 green, S1 blue, S2 black, S3 and up double black. That conversion is approximate. Each trail is evaluated at one point near its middle, so long trails that cross a ridge get one answer for the whole trail. Check the land manager's status page before you go; closures are not in this data.</p>
+</section>
+
+<section id="verdict" aria-live="polite">
+<style>
+#verdict{border:1px solid var(--line);background:var(--panel);border-radius:10px;overflow:hidden}
+#verdict .top{display:flex;gap:14px;align-items:center;padding:16px;border-left:10px solid var(--mute)}
+#verdict[data-level="ok"] .top{border-color:var(--ok);background:var(--okbg)}
+#verdict[data-level="warn"] .top{border-color:var(--warn);background:var(--warnbg)}
+#verdict[data-level="bad"] .top{border-color:var(--bad);background:var(--badbg)}
+#verdict[data-level="frozen"] .top{border-color:var(--frz);background:var(--frzbg)}
+#verdict h2{font-size:clamp(22px,5vw,30px);font-weight:800}
+#verdict .asof{font:400 13px var(--mono);color:var(--mute);margin-top:4px}
+#verdict .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1px;background:var(--line)}
+#verdict .cell{background:var(--panel);padding:14px 16px}
+#verdict .cell b{display:block;font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-bottom:6px}
+#verdict .cell .big{font:800 22px/1.15 var(--display)}
+#verdict .cell small{display:block;color:var(--mute);margin-top:4px;font-size:13px}
+#verdict .plan{padding:14px 16px;border-top:1px solid var(--line)}
+#verdict .plan p{margin:0 0 6px;max-width:68ch}
+.chip{display:inline-block;font:500 12px var(--mono);padding:2px 8px;border-radius:99px;border:1px solid currentColor}
+</style>
+<div class="top"><div><div class="asof" id="vWhere"></div><h2 id="vHead">Loading model…</h2><div class="asof" id="vAsof"></div></div></div>
+<div class="grid">
+ <div class="cell"><b>Model: earliest low-risk time</b><div class="big" id="vModel">…</div><small id="vModelNote"></small></div>
+ <div class="cell"><b>Rule of thumb window</b><div class="big" id="vRule">…</div><small id="vRuleNote"></small></div>
+ <div class="cell"><b>Plan on</b><div class="big" id="vPlan">…</div><small id="vPlanNote"></small></div>
+</div>
+<div class="plan" id="vText"></div>
+</section>
+
+<section id="live">
+<style>
+#live{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
+#live h2{font-size:22px;font-weight:800}
+#live label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+#live input,#live textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px;width:100%}
+#live textarea{font:400 13px var(--mono);min-height:84px;resize:vertical}
+#netList{display:flex;flex-direction:column;gap:6px}
+#netList button{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 12px;cursor:pointer;min-height:44px}
+#netList button[aria-selected="true"]{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+#netList small{display:block;color:var(--mute)}
+.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:14px}
+.steps li{max-width:70ch}
+.steps a{color:var(--acc);font-weight:600}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.btn{border:1px solid var(--acc);background:var(--acc);color:var(--acc-ink);padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:600;min-height:44px}
+.btn.alt{background:transparent;color:var(--acc)}
+.msg{margin:6px 0 0;font-size:14px}
+.msg.err{color:var(--bad)}.msg.good{color:var(--ok)}
+</style>
+<h2>Place, weather and soil</h2>
+<p class="hint">Pick a trail in the list above, a starter network below, or type coordinates. The page then fetches weather, the soil survey, a second soil opinion and terrain for that point by itself.</p>
+<label>Find a trail network<input type="search" id="netSearch" placeholder="DuPont, Paris Mountain, Bent Creek" autocomplete="off"></label>
+<div id="netList" role="listbox" aria-label="Trail networks"></div>
+<div class="fields">
+ <label>Latitude<input type="number" id="lat" step="0.01"></label>
+ <label>Longitude<input type="number" id="lon" step="0.01"></label>
+ <label>Elevation (m)<input type="number" id="elev" step="10"></label>
+</div>
+<p class="hint" id="netNote"></p>
+<div class="btnrow"><button type="button" class="btn" id="liveRefresh">Refresh weather and soil</button></div>
+<p class="msg" id="omMsg"></p>
+<p class="msg" id="sdaMsg"></p>
+<p class="msg" id="sgMsg"></p>
+<p class="msg" id="elMsg"></p>
+<details id="pasteBox">
+<summary>Manual fallback: paste data yourself (opens by itself if a fetch fails)</summary>
+<ol class="steps">
+ <li><b>Weather.</b> <a id="lnkOM" target="_blank" rel="noopener noreferrer" href="#">Open the Open-Meteo forecast data</a>, select all, copy, then paste here. For a page to read, see the <a id="lnkNWS" target="_blank" rel="noopener noreferrer" href="#">National Weather Service forecast</a>.
+  <textarea id="omPaste" aria-label="Pasted forecast data" placeholder="Paste forecast data here"></textarea>
+  <div class="btnrow"><button type="button" class="btn" id="omImport">Fill the day table</button></div><p class="msg" id="omPasteMsg"></p></li>
+ <li><b>Soil.</b> <a id="lnkSG" target="_blank" rel="noopener noreferrer" href="#">Open the SoilGrids sand, silt and clay data</a>, copy, then paste here. For the official soil survey map, use <a href="https://websoilsurvey.nrcs.usda.gov/" target="_blank" rel="noopener noreferrer">Web Soil Survey</a>.
+  <textarea id="sgPaste" aria-label="Pasted soil data" placeholder="Paste soil data here"></textarea>
+  <div class="btnrow"><button type="button" class="btn alt" id="sgImport">Read soil texture</button></div><p class="msg" id="sgPasteMsg"></p></li>
+</ol>
+</details>
+</section>
+
+<section id="inputs">
+<style>
+#inputs{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:16px}
+#inputs h2,#chartsec h2,#calib h2,#evid h2,#method h2{font-size:22px;font-weight:800}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.presets button{border:1px solid var(--acc);background:transparent;color:var(--acc);padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:500;min-height:44px}
+.presets button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink)}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.fields label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+.fields select,.fields input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table.days{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+table.days th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;background:var(--bg);white-space:nowrap}
+table.days td{padding:4px 4px;border-top:1px solid var(--line)}
+table.days td.lab{font:500 13px var(--mono);white-space:nowrap;padding-left:8px}
+table.days input{width:100%;min-width:52px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 6px;font:400 14px var(--mono);color:var(--ink);min-height:38px}
+.hint{font-size:13px;color:var(--mute);margin:0}
+</style>
+<h2>Scenario</h2>
+<div class="presets" role="group" aria-label="Example scenarios" id="presets"></div>
+<div class="fields">
+ <label>Soil of the trail tread<select id="soil"></select></label>
+ <label>Surface<select id="surface"><option value="tread">Dirt tread</option><option value="slab">Bare rock slab (Big Rock type)</option></select></label>
+ <label>Tree cover<select id="canopy"></select></label>
+ <label>Slope direction<select id="aspect"></select></label>
+ <label>What is under the tread<select id="subsoil"></select></label>
+ <label>Soil wetness before the first rain<select id="antecedent"><option value="dry">Dry spell</option><option value="normal" selected>Typical for this climate</option><option value="wet">Already wet</option></select></label>
+ <label>First day<input type="date" id="startDate"></label>
+ <label>Which row is today (1 = first)<input type="number" id="nowDay" min="1" max="14" step="1"></label>
+ <label>Hour now (0 to 23)<input type="number" id="nowHour" min="0" max="23" step="1"></label>
+</div>
+<div class="tablewrap"><table class="days" id="dayTable"><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th>Rain in</th><th>Rain starts (h)</th><th>Rain lasts (h)</th><th>Cloud %</th><th>Humidity %</th><th>Wind mph</th></tr></thead><tbody></tbody></table></div>
+<p class="hint" id="presetNote"></p>
+</section>
+
+<section id="chartsec">
+<style>
+#chartsec{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.chartscroll{overflow-x:auto}
+#chart{min-width:760px;width:100%;height:auto;display:block}
+#chart text{font:400 11px var(--mono);fill:var(--mute)}
+#chart .axis{stroke:var(--line);stroke-width:1}
+#chart .rainbar{fill:var(--acc)}
+#chart .risk-line{fill:none;stroke:var(--ink);stroke-width:2}
+#chart .risk-area{fill:var(--ink);opacity:.08}
+#chart .temp{fill:none;stroke:var(--warn);stroke-width:1.75}
+#chart .frz{stroke:var(--frz);stroke-dasharray:4 3;stroke-width:1}
+#chart .now{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 3}
+#chart .winbar{fill:var(--acc)}
+#chart .okmark{stroke:var(--ok);stroke-width:2}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+</style>
+<h2>Hour by hour</h2>
+<div class="chartscroll"><svg id="chart" viewBox="0 0 1000 360" role="img" aria-label="Rain, damage risk and temperature by hour"></svg></div>
+<div class="legend" id="legend"></div>
+</section>
+
+<section id="calib">
+<style>
+#calib,#evid,#method{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px}
+table.cal{border-collapse:collapse;width:100%;font-size:14px;min-width:600px}
+table.cal th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;white-space:nowrap}
+table.cal td{padding:8px 6px;border-top:1px solid var(--line);vertical-align:top}
+table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
+.miss-ok{color:var(--ok)}.miss-warn{color:var(--warn)}.miss-bad{color:var(--bad)}
+.calnote{margin:0;max-width:70ch}
+</style>
+<h2>Where the model disagrees with the rules</h2>
+<p class="calnote">Each row asks the model for the hours from the end of the rain until the tread is low-risk, then sets that beside a published rule of thumb. I tuned three settings against these same rules, so agreement here is a fit, not an independent test.</p>
+<div class="tablewrap"><table class="cal" id="calTable"><thead><tr><th>Soil</th><th>Season</th><th>Rain in</th><th style="text-align:right">Rule h</th><th style="text-align:right">Model h</th><th style="text-align:right">Miss</th><th>Rule used</th></tr></thead><tbody></tbody></table></div>
+<p class="calnote" id="calSummary"></p>
+</section>
+
+<section id="evid">
+<style>
+.ev{display:grid;grid-template-columns:1fr;gap:10px}
+.ev article{border-top:1px solid var(--line);padding-top:10px}
+.ev h3{font:600 16px var(--body);margin-bottom:4px}
+.ev p{margin:0 0 4px;max-width:72ch}
+.conf-high{color:var(--ok)}.conf-med{color:var(--warn)}.conf-low{color:var(--bad)}
+</style>
+<h2>What the numbers rest on</h2>
+<div class="ev" id="evList"></div>
+</section>
+
+<section id="method">
+<style>
+#method p,#method li{max-width:72ch;margin:0}
+#method ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+</style>
+<h2>How it works</h2>
+<ul>
+<li>The tread is five soil layers, 25, 25, 50, 100 and 200 mm thick. Rain fills the top; water drains downward at a rate that falls steeply as the soil gets drier (Clapp–Hornberger, with Rawls texture values). Compacted tread conducts water at 25% of the undisturbed rate.</li>
+<li>Evaporation uses the FAO-56 Penman–Monteith equation with canopy shade, wind shelter and slope direction adjustments. The code reproduces the FAO worked example (3.88 mm per day) to within 0.01.</li>
+<li>Damage risk runs from 0 to 1 and rises as the top 5 cm and top 20 cm approach saturation. Below 0.25 the model calls the tread low risk when it stays there for three hours.</li>
+<li>Freezing: ground frozen at the surface and below is rideable and takes no damage. When the surface thaws over frozen ground the model sets risk to 1 and holds it elevated for 18 hours. These thaw rules are my own heuristic from trail-builder guidance, not a fitted result.</li>
+<li>Rock slab mode treats the surface as a 2 cm film that sheds water in about two hours. It estimates how long the rock stays wet. It does not model moss, lichen or algae slickness, which is the usual hazard on exposed granite, and I have no source that quantifies it.</li>
+<li>The December 5 preset uses the National Weather Service forecast issued at 5:09 AM that day. The page cannot fetch weather itself, so use the links in the Place, weather and soil box and paste the data back. I could not test the paste step against a live Open-Meteo response, because that service blocks my tools. It is built from their published format and tested on a sample I wrote.</li>
+</ul>
+</section>
+
+</div>
+<script>
+/*MODEL*/
+</script>
+<script>
+/*LOGIC*/
+</script>
+<script>
+/*AREA*/
+</script>
+<script>
+/*LIVE*/
+</script>
+<script>
+(function(){
+'use strict';
+var M = window.TrailModel, A = window.TrailApp, T = window.TrailArea, L = window.TrailLive;
+var $ = function(id){return document.getElementById(id);};
+function row(tmax,tmin,rain,rs,rh,cloud,rhum,wind){return {tmax:tmax,tmin:tmin,rain:rain,rs:rs,rh:rh,cloud:cloud,rhum:rhum,wind:wind};}
+function dry(tmax,tmin,cloud,rhum,wind){return row(tmax,tmin,0,0,1,cloud,rhum,wind);}
+
+var PRESETS = [
+ {id:'dec5', name:'Dec 5 forecast', date:'2026-12-05', now:8, soil:'dupont', canopy:'mixed', surface:'tread',
+  note:'National Weather Service forecast for 2 miles northeast of DuPont Forest, issued 5:09 AM Dec 5. Highs and lows are theirs. Sunday rain is the midpoint of their ranges (0.25 to 0.5 in by day, 0.75 to 1 in at night). Wednesday and Thursday show 30 to 50% chances with no amounts, so I treated them as dry. The 1.2 in ending 6 AM Saturday is your premise, not a measurement. Saturday morning low, Saturday cloud, humidity and wind, and the last day are my assumptions.',
+  days:[row(71,45,1.2,0,6,40,75,4), row(64,50,1.25,6,24,95,92,4), row(64,55,0,0,1,60,80,5), row(54,37,0,0,1,30,60,4), row(51,36,0,0,1,70,80,4), row(51,36,0,0,1,60,75,4), row(50,28,0,0,1,40,65,5), row(48,28,0,0,1,40,65,5)]},
+ {id:'summer', name:'1.2 in, summer storm', date:'2027-07-10', now:18, soil:'dupont', canopy:'mixed', surface:'tread',
+  note:'A 1.2 in thunderstorm from 10 AM to 6 PM, then warm and partly cloudy days.',
+  days:[row(84,64,1.2,10,8,60,75,4), dry(86,65,40,70,3), dry(87,66,30,65,3), dry(88,66,30,62,3), dry(88,67,40,65,3), dry(87,66,40,68,3), dry(86,65,50,70,3), dry(86,65,50,70,3)]},
+ {id:'winter', name:'1.2 in, cold and clear after', date:'2027-01-15', now:12, soil:'dupont', canopy:'hardwood', surface:'tread',
+  note:'1.2 in overnight ending about noon, then cool clear days with frost at night. Lows reach 28 to 30°F, which only chills the surface, so this checks that light frost does not trigger the freeze rules.',
+  days:[row(46,38,1.2,0,12,90,92,4), dry(44,30,20,55,5), dry(46,28,10,50,5), dry(48,30,10,50,4), dry(50,32,20,55,4), dry(52,34,30,60,4), dry(52,36,30,60,4), dry(54,38,40,62,4)]},
+ {id:'thaw', name:'Hard freeze then thaw', date:'2027-01-20', now:6, soil:'dupont', canopy:'hardwood', surface:'tread',
+  note:'1 in of rain, then a hard freeze for two nights, then a warm-up. Shows the thaw rule that restarts the drying clock.',
+  days:[row(48,36,1.0,0,8,90,90,4), dry(36,18,20,50,6), dry(34,16,20,48,6), dry(46,28,30,55,5), dry(54,38,40,62,4), dry(56,40,40,64,4), dry(56,42,40,64,4), dry(55,42,40,64,4)]},
+ {id:'rock', name:'Big Rock slab, same storm', date:'2026-12-05', now:8, soil:'dupont', canopy:'open', surface:'slab',
+  note:'The December 5 forecast on bare, sunlit granite. Dryness here is about wet rock only, not moss slickness.',
+  days:[row(71,45,1.2,0,6,40,75,4), row(64,50,1.25,6,24,95,92,4), row(64,55,0,0,1,60,80,5), row(54,37,0,0,1,30,60,4), row(51,36,0,0,1,70,80,4), row(51,36,0,0,1,60,75,4), row(50,28,0,0,1,40,65,5), row(48,28,0,0,1,40,65,5)]}
+];
+
+var st = null;
+function fill(sel, obj){ $(sel).innerHTML = Object.keys(obj).map(function(k){return '<option value="'+k+'">'+obj[k].label+'</option>';}).join(''); }
+fill('soil', M.SOILS); fill('canopy', M.CANOPY); fill('aspect', M.ASPECT); fill('subsoil', M.SUBSOIL); fill('areaCanopy', M.CANOPY); $('areaCanopy').value = 'mixed';
+
+function loadPreset(p){
+  var net = A.NETWORKS[0];
+  st = {soil:p.soil, canopy:p.canopy, aspect:'flat', subsoil:'free', surface:p.surface, antecedent:'normal', startDate:p.date, nowHour:p.now, nowDay:0,
+    lat:net.lat, lon:net.lon, z:net.z, net:net.id,
+    days:p.days.map(function(r){return Object.assign({}, r);}), preset:p.id, where:'Example scenario: ' + p.name + ' (not live data)'};
+  $('presetNote').textContent = p.note;
+  syncInputs(); run();
+  Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed', b.dataset.id === p.id ? 'true' : 'false'); });
+}
+function syncInputs(){
+  ['soil','surface','canopy','aspect','subsoil','antecedent'].forEach(function(k){ $(k).value = st[k]; });
+  $('startDate').value = st.startDate; $('nowHour').value = st.nowHour; $('nowDay').value = (st.nowDay || 0) + 1;
+  $('lat').value = st.lat; $('lon').value = st.lon; $('elev').value = st.z; renderNets(); updateLinks();
+  var tb = $('dayTable').tBodies[0], html = '';
+  var keys = ['tmax','tmin','rain','rs','rh','cloud','rhum','wind'], steps = [1,1,0.01,1,1,5,5,0.5];
+  st.days.forEach(function(r, i){
+    html += '<tr><td class="lab">' + A.dayInfo(st.startDate, i).label + '</td>';
+    keys.forEach(function(k, j){ html += '<td><input type="number" inputmode="decimal" step="'+steps[j]+'" data-i="'+i+'" data-k="'+k+'" value="'+r[k]+'" aria-label="'+k+' day '+(i+1)+'"></td>'; });
+    html += '</tr>';
+  });
+  tb.innerHTML = html;
+}
+$('presets').innerHTML = PRESETS.map(function(p){ return '<button type="button" data-id="'+p.id+'" aria-pressed="false">'+p.name+'</button>'; }).join('');
+$('presets').addEventListener('click', function(e){ var b = e.target.closest('button'); if(!b) return; loadPreset(PRESETS.filter(function(p){return p.id===b.dataset.id;})[0]); });
+['soil','surface','canopy','aspect','subsoil','antecedent'].forEach(function(k){ $(k).addEventListener('change', function(){ st[k] = $(k).value; run(); }); });
+$('startDate').addEventListener('change', function(){ if($('startDate').value){ st.startDate = $('startDate').value; syncInputs(); run(); } });
+$('nowDay').addEventListener('input', function(){ var v = parseInt($('nowDay').value,10); if(!isNaN(v)){ st.nowDay = Math.max(0,Math.min(st.days.length-1,v-1)); run(); } });
+$('nowHour').addEventListener('input', function(){ var v = parseInt($('nowHour').value,10); if(!isNaN(v)){ st.nowHour = Math.max(0,Math.min(23,v)); run(); } });
+$('dayTable').addEventListener('input', function(e){ var t = e.target; if(!t.dataset.k) return; var v = parseFloat(t.value); if(isNaN(v)) return; st.days[+t.dataset.i][t.dataset.k] = v; run(); });
+
+var clamp = function(x,a,b){return Math.max(a,Math.min(b,x));};
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+
+function run(){
+  var cfg = A.buildCfg(st), sim = M.simulate(cfg), v = A.verdict(st, cfg, sim);
+  renderVerdict(st, cfg, sim, v); renderChart(cfg, sim, v);
+}
+
+
+function renderNets(){
+  var q = $('netSearch').value, list = A.searchNetworks(q);
+  $('netList').innerHTML = list.length ? list.map(function(n){ return '<button type="button" role="option" aria-selected="'+(st.net===n.id)+'" data-id="'+n.id+'">'+esc(n.name)+'<small>'+esc(n.area)+'</small></button>'; }).join('') : '<p class="hint">No match in the starter list. Type coordinates below instead.</p>';
+  var cur = A.NETWORKS.filter(function(n){return n.id===st.net;})[0];
+  $('netNote').textContent = cur ? ('Soil used: ' + cur.soilSrc + ' Coordinates are approximate; forecast grids are several kilometers wide, so small offsets do not matter.') : 'Custom coordinates. Pick a soil in the Scenario box.';
+}
+function updateLinks(){
+  $('lnkOM').href = A.openMeteoUrl(st.lat, st.lon);
+  $('lnkNWS').href = A.nwsUrl(st.lat, st.lon);
+  $('lnkSG').href = A.soilGridsUrl(st.lat, st.lon);
+}
+$('netSearch').addEventListener('input', renderNets);
+$('netList').addEventListener('click', function(e){
+  var b = e.target.closest('button'); if(!b) return;
+  var n = A.NETWORKS.filter(function(x){return x.id===b.dataset.id;})[0];
+  st.net = n.id; st.lat = n.lat; st.lon = n.lon; st.z = n.z; st.soil = n.soil; st.canopy = n.canopy; st.where = n.name; st.slope = null;
+  syncInputs(); run(); liveLoad();
+});
+function coordInput(){
+  var la = parseFloat($('lat').value), lo = parseFloat($('lon').value), el = parseFloat($('elev').value);
+  if(!isNaN(la) && la >= -90 && la <= 90) st.lat = la;
+  if(!isNaN(lo) && lo >= -180 && lo <= 180) st.lon = lo;
+  if(!isNaN(el)) st.z = el;
+  st.net = null; st.where = 'Custom point ' + st.lat + ', ' + st.lon; st.slope = null; updateLinks(); renderNets(); run(); liveLoad();
+}
+['lat','lon','elev'].forEach(function(id){ $(id).addEventListener('change', coordInput); });
+function setMsg(id, text, cls){ var el = $(id); el.textContent = text; el.className = 'msg ' + (cls || ''); }
+$('omImport').addEventListener('click', function(){
+  try {
+    var now = new Date(), pad = function(n){return n<10?'0'+n:''+n;};
+    var today = now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());
+    var r = A.parseOpenMeteo($('omPaste').value.trim(), today, now.getHours());
+    st.startDate = r.startDate; st.days = r.days; st.nowDay = r.nowDay; st.nowHour = r.nowHour; st.net = st.net;
+    $('presetNote').textContent = 'Imported from pasted Open-Meteo data. Rain start times are placed around midday because the data gives only rain hours per day.';
+    st.preset = null; syncInputs(); run();
+    setMsg('omPasteMsg', 'Filled ' + r.days.length + ' days starting ' + r.startDate + '.' + (r.defaults.length ? ' Not in the data, so I used defaults: ' + r.defaults.join(', ') + '.' : ''), 'good');
+  } catch(e){ setMsg('omPasteMsg', (e instanceof SyntaxError ? 'That is not forecast data. Open the link, select all, copy, and paste again.' : e.message), 'err'); }
+});
+$('sgImport').addEventListener('click', function(){
+  try {
+    var r = A.parseSoilGrids($('sgPaste').value.trim());
+    var same = (st.soil === r.preset);
+    $('sgPasteMsg').className = 'msg good';
+    $('sgPasteMsg').innerHTML = esc('Sand ' + r.sand.toFixed(0) + '%, silt ' + r.silt.toFixed(0) + '%, clay ' + r.clay.toFixed(0) + '% at ' + (r.depth || '0 to 5 cm') + ': ' + r.tex + '. ') +
+      (same ? esc('This matches the soil already selected.') : esc('The model preset closest to this is "' + M.SOILS[r.preset].tex + '", and the selected soil is "' + M.SOILS[st.soil].tex + '". SoilGrids is a 250 m computer-made map, so treat it as a second opinion next to the soil survey. ')) +
+      (same ? '' : ' <button type="button" class="btn alt" id="sgApply">Use ' + esc(M.SOILS[r.preset].tex) + '</button>');
+    var ap = $('sgApply'); if(ap) ap.addEventListener('click', function(){ st.soil = r.preset; syncInputs(); run(); setMsg('sgPasteMsg', 'Soil set to ' + M.SOILS[r.preset].tex + '.', 'good'); });
+  } catch(e){ setMsg('sgPasteMsg', (e instanceof SyntaxError ? 'That is not soil data. Open the link, select all, copy, and paste again.' : e.message), 'err'); }
+});
+
+// ---------- live data for the selected point (detail view) ----------
+var liveSeq = 0;
+function fmtTime(ms){ return new Date(ms).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+function openPaste(){ $('pasteBox').open = true; }
+function applyWeatherText(text, fetched){
+  var loc = JSON.parse(text), ln = T.localNow(loc);
+  var r = A.parseOpenMeteo(text, ln.date, ln.hour, {back:7, span:14});
+  st.startDate = r.startDate; st.days = r.days; st.nowDay = r.nowDay; st.nowHour = r.nowHour; st.preset = null;
+  $('presetNote').textContent = 'Live data from Open-Meteo: 7 past days and 7 forecast days. The past days are weather-model estimates for this grid cell, not rain-gauge readings; edit any cell to override. Rain start times are placed around midday because daily data gives only the number of rain hours.';
+  Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed','false'); });
+  setMsg('omMsg', 'Forecast fetched at ' + fmtTime(fetched) + ' from Open-Meteo (' + r.days.length + ' days from ' + r.startDate + ').' + (r.defaults.length ? ' Missing from the response, so defaults were used: ' + r.defaults.join(', ') + '.' : ''), 'good');
+}
+function soilLine(s){ return s.compname + ' (' + s.muname + '), top ' + s.bottom + ' cm: sand ' + Math.round(s.sand) + '%, silt ' + Math.round(s.silt) + '%, clay ' + Math.round(s.clay) + '%, ' + s.tex + ', ' + String(s.drainage || 'drainage not listed').toLowerCase(); }
+function liveLoad(opts){
+  opts = opts || {};
+  var seq = ++liveSeq, lat = st.lat, lon = st.lon;
+  var stale = function(){ return seq !== liveSeq; };
+  if(!opts.skipWeather){
+    setMsg('omMsg', 'Fetching weather from Open-Meteo…');
+    L.weatherOne(lat, lon).then(function(w){ if(stale()) return; applyWeatherText(w.text, w.fetched); syncInputs(); run(); },
+      function(e){ if(stale()) return; setMsg('omMsg', 'Weather fetch failed: ' + e.message + '. Use the manual fallback below, or try Refresh.', 'err'); openPaste(); });
+  }
+  var survey = null;
+  var pSoil = opts.soil !== undefined ? Promise.resolve(opts.soil) : L.soil([{id:'x', lat:lat, lon:lon}]).then(function(r){ return r.x; });
+  if(opts.soil === undefined) setMsg('sdaMsg', 'Looking up the USDA soil survey…');
+  pSoil.then(function(s){
+    if(stale()) return; survey = s;
+    if(s && s.preset){ if(opts.soil === undefined){ st.soil = s.preset; st.soilFrom = 'survey'; syncInputs(); run(); }
+      setMsg('sdaMsg', 'USDA soil survey: ' + soilLine(s) + '. Model soil set to "' + M.SOILS[s.preset].tex + '".', 'good'); }
+    else setMsg('sdaMsg', 'The USDA soil survey has no texture data at this point (often rock outcrop, water or urban land). The soil shown is an assumption; pick one in the Scenario box.', 'err');
+  }, function(e){ if(stale()) return; setMsg('sdaMsg', 'Soil survey lookup failed: ' + e.message + '. The soil shown is an assumption.', 'err'); })
+  .then(function(){
+    if(stale()) return;
+    setMsg('sgMsg', 'Getting a second soil opinion from SoilGrids…');
+    return L.soilGrids(lat, lon).then(function(g){
+      if(stale()) return;
+      var same = survey && survey.preset === g.preset;
+      $('sgMsg').className = 'msg';
+      $('sgMsg').innerHTML = esc('Second opinion, SoilGrids (a computer-made 250 m world map, 0 to 5 cm): sand ' + Math.round(g.sand) + '%, silt ' + Math.round(g.silt) + '%, clay ' + Math.round(g.clay) + '%, ' + g.tex + '. ') +
+        (survey ? (same ? esc('Agrees with the soil survey.') : esc('Disagrees with the soil survey (' + survey.tex + '). The survey is mapped from field work and is the better source; the model uses it. ')) : '') +
+        (st.soil !== g.preset ? ' <button type="button" class="btn alt" id="sgApply">Use ' + esc(M.SOILS[g.preset].tex) + ' instead</button>' : '');
+      var ap = $('sgApply'); if(ap) ap.addEventListener('click', function(){ st.soil = g.preset; syncInputs(); run(); setMsg('sgMsg', 'Soil set to ' + M.SOILS[g.preset].tex + ' (SoilGrids).', 'good'); });
+    }, function(e){ if(stale()) return; setMsg('sgMsg', 'SoilGrids did not answer (' + e.message + '). Its service is labeled beta and rate-limited. The paste fallback below still works.', 'err'); });
+  });
+  var pTer = opts.terrain !== undefined ? Promise.resolve(opts.terrain) : L.terrain([{id:'x', lat:lat, lon:lon}]).then(function(r){ return r.x; });
+  pTer.then(function(t){
+    if(stale() || !t) return;
+    if(opts.terrain === undefined){ st.aspect = t.aspect; st.slope = Math.min(35, t.slopeDeg); st.z = Math.round(t.elev); syncInputs(); run(); }
+    setMsg('elMsg', 'Terrain (Open-Meteo elevation, Copernicus 90 m model, points 100 m apart): ' + T.hilliness(t) + ', slope ' + Math.round(t.slopePct) + '%, faces ' + t.facing + ', elevation ' + Math.round(t.elev) + ' m. Used for sun on the slope; the model does not move water downhill.', 'good');
+  }, function(e){ if(stale()) return; setMsg('elMsg', 'Elevation lookup failed: ' + e.message + '. Slope direction stays as selected.', 'err'); });
+}
+$('liveRefresh').addEventListener('click', function(){ L.clearCache(); liveLoad(); });
+
+// ---------- trails near a zip code ----------
+var area = null, sortKey = 'dist';
+var STEP_ORDER = ['zip','trails','weather','soil','terrain'];
+function renderSteps(steps){
+  $('srcSteps').innerHTML = STEP_ORDER.filter(function(k){return steps[k];}).map(function(k){ return '<li data-s="'+steps[k].state+'">'+esc(steps[k].text)+'</li>'; }).join('');
+}
+var NOW_WORD = {ok:'Low risk', warn:'Moderate', bad:'High', frozen:'Frozen'};
+function lvIcon(t){ return '<i class="lv '+(t.level==null?'none':T.LEVELS[t.level].key)+'" aria-hidden="true"></i>'; }
+function sortVal(t, k){
+  var r = t.run;
+  if(k==='name') return t.name.toLowerCase();
+  if(k==='level') return t.level == null ? -1 : -t.level;
+  if(k==='risk') return r ? -r.v.Rnow : 9;
+  if(k==='ok') return r ? (r.v.planHour == null ? 1e6 : r.v.planHour) : 1e7;
+  if(k==='rain') return r ? -r.rain.past2 : 9;
+  if(k==='next') return r ? -r.rain.next2 : 9;
+  return t.distMi;
+}
+function renderArea(){
+  if(!area || !area.trails){ $('trailWrap').hidden = true; $('areaSummary').innerHTML = ''; return; }
+  var list = area.trails.slice().sort(function(a,b){ var x = sortVal(a,sortKey), y = sortVal(b,sortKey); return x < y ? -1 : (x > y ? 1 : a.distMi - b.distMi); });
+  var cnt = {ok:0,warn:0,bad:0,frozen:0};
+  area.trails.forEach(function(t){ if(t.run) cnt[t.run.v.level]++; });
+  $('areaSummary').innerHTML = area.trails.length ? ('<span class="ok">'+cnt.ok+' low risk now</span><span class="warn">'+cnt.warn+' moderate</span><span class="bad">'+cnt.bad+' high or thawing</span>' + (cnt.frozen ? '<span class="frozen">'+cnt.frozen+' frozen</span>' : '')) : '<span>No rated trails found. Try a larger distance, or include unrated trails.</span>';
+  $('trailTable').tBodies[0].innerHTML = list.map(function(t){
+    var r = t.run, v = r && r.v;
+    var soil = t.soil ? esc(t.soil.tex) + '<small>survey: ' + esc(t.soil.compname) + '</small>' : 'loam<small>assumed, no survey data</small>';
+    var ter = t.terrain ? esc(T.hilliness(t.terrain)) + '<small>' + Math.round(t.terrain.slopePct) + '%, faces ' + esc(t.terrain.facing) + '</small>' : '<small>no data</small>';
+    var plan = v ? (v.planLabel || ('after ' + r.cfg.days[r.cfg.days.length-1].label)) : '';
+    var planNote = v ? (v.okLabel ? 'model ' + esc(v.okLabel) : 'model: not in window') + (v.rule ? '; rule ' + esc(v.ruleLoBeyond ? 'later' : v.ruleLoLabel) : '') : '';
+    var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
+    var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
+    return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
+      '<td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+t.distMi.toFixed(1)+'</td>'+
+      '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
+      '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
+      '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
+      '<td>'+soil+'</td><td>'+ter+'</td><td><button type="button" data-id="'+t.id+'">Details</button></td></tr>';
+  }).join('');
+  $('trailWrap').hidden = !area.trails.length;
+}
+function showTrail(t){
+  if(!t || !t.run) return;
+  st = Object.assign({}, t.run.st, {days: t.run.st.days.map(function(r){return Object.assign({}, r);}), net:null, preset:null,
+    where: t.name + ' · ' + T.levelText(t) + ' · ' + t.distMi.toFixed(1) + ' mi from ' + area.origin.zip});
+  st.liveNote = (t.soil ? '' : 'No soil survey data at this trail point, so the soil is an assumed loam. ') + 'Tree cover is your setting for the list (' + M.CANOPY[st.canopy].label.toLowerCase() + '), not a measurement.';
+  $('presetNote').textContent = 'Live data from Open-Meteo for the weather area around this trail: 7 past days (weather-model estimates, not rain gauges) and 7 forecast days.';
+  Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed','false'); });
+  var wx = area.wx[t.cell];
+  setMsg('omMsg', 'Forecast fetched at ' + fmtTime(wx._fetched) + ' from Open-Meteo for the area centered at ' + area.cells.filter(function(c){return c.key===t.cell;})[0].key + '.', 'good');
+  syncInputs(); run();
+  liveLoad({skipWeather:true, soil: t.soil || null, terrain: t.terrain || null});
+  $('verdict').scrollIntoView({behavior:'smooth', block:'start'});
+}
+$('trailTable').addEventListener('click', function(e){
+  var b = e.target.closest('button[data-id]'); if(b){ showTrail(area.trails.filter(function(t){return t.id===b.dataset.id;})[0]); return; }
+  var th = e.target.closest('th[data-sort]'); if(th){ sortKey = th.dataset.sort; renderArea(); }
+});
+var areaBusy = false;
+function findTrails(){
+  var zip = T.cleanZip($('zip').value);
+  if(!zip){ $('srcSteps').innerHTML = '<li data-s="err">Enter a 5-digit US zip code.</li>'; return; }
+  if(areaBusy) return; areaBusy = true; $('findBtn').disabled = true;
+  try { localStorage.setItem('twm-last-zip', zip); } catch(e){}
+  try { var u = new URL(location.href); u.searchParams.set('zip', zip); history.replaceState(null, '', u); } catch(e){}
+  area = null; renderArea(); var liveSteps = {};
+  L.findTrails({zip: zip, radiusMi: +$('radius').value, minLevel: +$('minLevel').value, includeUnrated: $('incUnrated').checked,
+    includeUnnamed: $('incUnnamed').checked, canopy: $('areaCanopy').value}, function(k, state, text){ liveSteps[k] = {state:state, text:text}; renderSteps(liveSteps); }).then(function(res){
+    area = res; renderSteps(res.steps); renderArea();
+    if(res.trails && res.trails.length){
+      var d = res.dropped, notes = [];
+      if(d.unrated) notes.push(d.unrated + ' unrated segments');
+      if(d.belowLevel) notes.push(d.belowLevel + ' segments rated below your setting');
+      if(d.unnamed) notes.push(d.unnamed + ' unnamed segments');
+      if(d.noBikes) notes.push(d.noBikes + ' segments closed to bikes');
+      if(notes.length) $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="ok">Left out: ' + esc(notes.join(', ')) + '.</li>');
+      if(!st.fromArea){ var first = res.trails.filter(function(t){return t.run;})[0]; if(first){ st.fromArea = true; showTrailQuiet(first); } }
+    }
+  }).then(function(){ areaBusy = false; $('findBtn').disabled = false; }, function(){ areaBusy = false; $('findBtn').disabled = false; });
+}
+// Load a trail into the detail view without scrolling (used for the nearest trail after a search).
+function showTrailQuiet(t){ var sv = $('verdict').scrollIntoView; $('verdict').scrollIntoView = function(){}; showTrail(t); $('verdict').scrollIntoView = sv; st.fromArea = true; }
+$('areaForm').addEventListener('submit', function(e){ e.preventDefault(); if(st) st.fromArea = false; findTrails(); });
+
+function renderVerdict(st, cfg, sim, v){
+  $('verdict').dataset.level = v.level;
+  $('vHead').textContent = v.head;
+  $('vWhere').textContent = st.where || '';
+  $('vAsof').textContent = 'As of ' + A.hourLabel(cfg, v.now) + ' · risk index ' + v.Rnow.toFixed(2) + ' of 1';
+  $('vModel').textContent = v.okLabel || ('Not by ' + cfg.days[cfg.days.length-1].label);
+  $('vModelNote').textContent = v.okLabel ? 'Risk stays below 0.25 for three hours from then.' : 'Later rain or slow drying keeps the tread wet through the whole window.';
+  if(v.rule){
+    $('vRule').textContent = (v.ruleLoBeyond ? 'After ' + cfg.days[cfg.days.length-1].label : v.ruleLoLabel) + (v.ruleHiBeyond ? ' to later' : ' to ' + v.ruleHiLabel);
+    $('vRuleNote').textContent = v.rule.inches.toFixed(2) + ' in of rain ending ' + A.hourLabel(cfg, Math.min(sim.nH-1, v.event.end)) + '; ' + v.rule.note + '.';
+  } else if(st.surface === 'slab'){ $('vRule').textContent = 'Not for bare rock'; $('vRuleNote').textContent = 'The wait-time rules describe dirt tread, so none is shown for rock.'; } else { $('vRule').textContent = 'No rain over 0.25 in'; $('vRuleNote').textContent = 'The rules of thumb apply to rain events of that size.'; }
+  $('vPlan').textContent = v.planLabel || 'After this window';
+  $('vPlanNote').textContent = 'The later of the model time and the early end of the rule window.';
+  var t = '';
+  if(st.surface === 'slab') t += '<p>Rock slab mode: this is about wet rock only. Expect slick patches from moss or lichen even when the rock looks dry, and frost on cold mornings.</p>';
+  if(v.agree === 'inside') t += '<p><span class="chip miss-ok">Answer confidence: medium</span> Model and rules point to the same time window.</p>';
+  else if(v.agree === 'model-early') t += '<p><span class="chip miss-warn">Answer confidence: low</span> The model is more optimistic than the rules by more than 6 hours. Trust the rules over the model here.</p>';
+  else if(v.agree === 'model-late') t += '<p><span class="chip miss-warn">Answer confidence: low</span> The model is slower than the rules by more than 6 hours. The calibration table shows it runs slow in winter, so the rule window is the better guide.</p>';
+  else t += '<p><span class="chip miss-warn">Answer confidence: low</span> Only one of the two methods gives a time for this scenario.</p>';
+  if(v.laterRain) t += '<p>More rain arrives ' + A.hourLabel(cfg, v.laterRain.start) + ' (' + (v.laterRain.mm/25.4).toFixed(2) + ' in). It re-wets the tread, so the plan time only holds if that rain misses or you ride before it.</p>';
+  if(sim.cycles.length) t += '<p>Freeze and thaw cycles in this window: ' + sim.cycles.length + '. Each one resets the drying clock.</p>';
+  if(st.liveNote) t += '<p>' + esc(st.liveNote) + '</p>';
+  t += '<p>Land managers close trails for their own reasons (DuPont, for example, closes all singletrack for large events of about 5 to 6 in of rain, flooding, snowmelt, or rain with freeze and thaw). Check the trail\'s status page before you drive.</p>';
+  $('vText').innerHTML = t;
+}
+
+function renderChart(cfg, sim, v){
+  var W = 1000, X0 = 46, X1 = 984, n = sim.nH, sx = function(i){return X0 + (X1-X0) * i / n;};
+  var s = '';
+  // rain panel y 14..78
+  var maxMm = 4; for(var i=0;i<n;i++) maxMm = Math.max(maxMm, sim.rain[i]);
+  var bw = Math.max(1.5, (X1-X0)/n - 0.5);
+  s += '<text x="'+X0+'" y="11">rain: tallest bar is '+(maxMm/25.4).toFixed(2)+' in per hour</text>';
+  for(i=0;i<n;i++){ if(sim.rain[i] > 0.01){ var h = 62 * sim.rain[i] / maxMm; s += '<rect class="rainbar" x="'+sx(i).toFixed(1)+'" y="'+(78-h).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h.toFixed(1)+'"><title>'+A.hourLabel(cfg,i)+': '+(sim.rain[i]/25.4).toFixed(2)+' in</title></rect>'; } }
+  s += '<line class="axis" x1="'+X0+'" x2="'+X1+'" y1="78" y2="78"/>';
+  // risk panel y 92..240
+  var RY0 = 104, RY1 = 244, ry = function(r){return RY1 - (RY1-RY0) * r;};
+  // state ribbon
+  for(i=0;i<n;i++){
+    var c = sim.state[i] === 'frozen' ? 'var(--frzbg)' : (sim.state[i] === 'thawing' ? 'var(--badbg)' : (sim.R[i] < 0.25 ? 'var(--okbg)' : (sim.R[i] < 0.6 ? 'var(--warnbg)' : 'var(--badbg)')));
+    s += '<rect x="'+sx(i).toFixed(1)+'" y="'+RY0+'" width="'+(((X1-X0)/n)+0.6).toFixed(1)+'" height="'+(RY1-RY0)+'" fill="'+c+'"/>';
+  }
+  // rule window
+  if(v.rule){ var a = clamp(v.rule.lo, 0, n), b = clamp(v.rule.hi, 0, n); if(b > a) s += '<rect class="winbar" x="'+sx(a).toFixed(1)+'" y="'+(RY0-11)+'" width="'+(sx(b)-sx(a)).toFixed(1)+'" height="6" rx="2"><title>Rule-of-thumb window</title></rect>'; }
+  [0,0.25,0.6,1].forEach(function(r){ s += '<line class="axis" x1="'+X0+'" x2="'+X1+'" y1="'+ry(r)+'" y2="'+ry(r)+'"/><text x="'+(X0-6)+'" y="'+(ry(r)+4)+'" text-anchor="end">'+r+'</text>'; });
+  s += '<text x="'+X1+'" y="'+(RY0-16)+'" text-anchor="end">damage risk, 0 to 1</text>';
+  var pts = '', area = 'M'+sx(0)+','+ry(0);
+  for(i=0;i<n;i++){ var x = sx(i+0.5).toFixed(1), y = ry(sim.R[i]).toFixed(1); pts += (i?'L':'M') + x + ',' + y; area += 'L'+x+','+y; }
+  area += 'L'+sx(n-0.5).toFixed(1)+','+ry(0)+'Z';
+  s += '<path class="risk-area" d="'+area+'"/><path class="risk-line" d="'+pts+'"/>';
+  if(v.okHour >= 0) s += '<line class="okmark" x1="'+sx(v.okHour)+'" x2="'+sx(v.okHour)+'" y1="'+(RY0-8)+'" y2="'+(RY1+6)+'"/><text x="'+(sx(v.okHour)+4)+'" y="'+(RY0-16)+'" style="fill:var(--ok)">model ok</text>';
+  s += '<line class="now" x1="'+sx(v.now)+'" x2="'+sx(v.now)+'" y1="'+(RY0-8)+'" y2="'+(RY1+6)+'"/><text x="'+(sx(v.now)+4)+'" y="'+(RY0-16)+'">now</text>';
+  // temperature panel y 262..320
+  var TY0 = 276, TY1 = 328, tmin = 1e9, tmax = -1e9;
+  for(i=0;i<n;i++){ var f = A.C2F(sim.temp[i]); tmin = Math.min(tmin,f); tmax = Math.max(tmax,f); }
+  tmin = Math.min(tmin, 32) - 2; tmax = Math.max(tmax, 40) + 2;
+  var ty = function(f){return TY1 - (TY1-TY0) * (f - tmin) / (tmax - tmin);};
+  s += '<text x="'+X0+'" y="'+(TY0-8)+'">air temperature, °F</text><text x="'+(X0-6)+'" y="'+(TY0+4)+'" text-anchor="end">'+Math.round(tmax)+'</text><text x="'+(X0-6)+'" y="'+(TY1+4)+'" text-anchor="end">'+Math.round(tmin)+'</text>';
+  s += '<line class="frz" x1="'+X0+'" x2="'+X1+'" y1="'+ty(32).toFixed(1)+'" y2="'+ty(32).toFixed(1)+'"/><text x="'+(X1-2)+'" y="'+(ty(32)-3).toFixed(1)+'" text-anchor="end" style="fill:var(--frz)">32°F</text>';
+  var tp = ''; for(i=0;i<n;i++) tp += (i?'L':'M') + sx(i+0.5).toFixed(1) + ',' + ty(A.C2F(sim.temp[i])).toFixed(1);
+  s += '<path class="temp" d="'+tp+'"/>';
+  // day ticks
+  for(var d=0; d<=cfg.days.length; d++){ var xx = sx(d*24); s += '<line class="axis" x1="'+xx+'" x2="'+xx+'" y1="'+TY1+'" y2="'+(TY1+5)+'"/>'; if(d<cfg.days.length) s += '<text x="'+(xx+3)+'" y="'+(TY1+17)+'">'+cfg.days[d].label+'</text>'; }
+  $('chart').setAttribute('viewBox','0 0 '+W+' 352');
+  $('chart').innerHTML = s;
+  $('legend').innerHTML = '<span><i style="background:var(--okbg);border:1px solid var(--ok)"></i>low risk (below 0.25)</span><span><i style="background:var(--warnbg);border:1px solid var(--warn)"></i>moderate</span><span><i style="background:var(--badbg);border:1px solid var(--bad)"></i>high, or thawing</span><span><i style="background:var(--frzbg);border:1px solid var(--frz)"></i>frozen ground</span><span><i style="background:var(--acc)"></i>rule-of-thumb window (bar above the risk panel)</span><span><i style="background:var(--ok);height:3px;vertical-align:3px"></i>model low-risk time</span>';
+}
+
+function renderCalib(){
+  var rows = A.calibrationRows(), html = '', sq = 0, cnt = 0;
+  rows.forEach(function(r){
+    var miss = r.model == null ? null : r.model - r.rule, cls = 'miss-ok', txt = 'no result';
+    if(miss != null){ var ratio = (r.model + 6) / (r.rule + 6); cls = (ratio > 0.75 && ratio < 1.33) ? 'miss-ok' : ((ratio > 0.5 && ratio < 2) ? 'miss-warn' : 'miss-bad'); txt = (miss > 0 ? '+' : '') + Math.round(miss) + ' h'; sq += Math.pow(Math.log(ratio),2); cnt++; }
+    html += '<tr><td>'+esc(M.SOILS[r.soil].tex)+'</td><td>'+(r.season==='SUMMER'?'Summer':'Winter')+'</td><td class="n">'+r.rain.toFixed(1)+'</td><td class="n">'+r.rule+'</td><td class="n">'+(r.model==null?'-':Math.round(r.model))+'</td><td class="n '+cls+'">'+txt+'</td><td>'+esc(r.why)+'</td></tr>';
+  });
+  $('calTable').tBodies[0].innerHTML = html;
+  $('calSummary').innerHTML = 'Typical miss is a factor of about ' + Math.exp(Math.sqrt(sq/Math.max(1,cnt))).toFixed(1) + ' (after allowing 6 hours of slack). Known problems: winter drying runs about 1.5 to 2 times too slow, clay soils dry too fast, and the model gives the same answer for any rain above about 1 in because the top layers are already full. Treat the model time as a cross-check and lean on the rule window.';
+}
+
+var EV = [
+ {t:'Wait-time rules of thumb (24 h summer, 48 h winter; a day per inch; 24 to 48 h per inch; 48 h per inch for non-granitic soil)', c:'med', cl:'Source confidence: medium-low. Answer confidence: medium',
+  p:'Trail-club and mountain-bike forum guidance, read as search excerpts and pages. They agree within a factor of two but none states its own evidence, and most are written for a particular region. I used them as the benchmark, not as truth.'},
+ {t:'Sand about a day, clay two to three days, for 0.5 in', c:'low', cl:'Source confidence: low-medium. Answer confidence: low',
+  p:'Trail-building writing that gives soil-type wait times. The clay figure is the roughest number in the table. DuPont has little pure clay on the tread, so it matters mainly for low spots and exposed subsoil.'},
+ {t:'About 25% volumetric moisture is the best traction', c:'low', cl:'Source confidence: low-medium. Answer confidence: low',
+  p:'A trail-building discussion attributed to Gallo. I did not trace it to a measurement, so I used it only to place the damage threshold above field capacity, not to set a number.'},
+ {t:'Soil water properties', c:'high', cl:'Source confidence: high for the tables. Answer confidence: medium',
+  p:'Saturated conductivity and porosity by soil texture (Rawls and co-authors, as tabulated by Pacific Northwest National Laboratory) and the Clapp–Hornberger drainage exponent (Illinois State Water Survey table). These are texture averages. Real compacted trail tread can differ by an order of magnitude, which is why I fitted one tread factor.'},
+ {t:'Evaporation: FAO-56 Penman–Monteith', c:'high', cl:'Source confidence: high. Answer confidence: high for open ground, low under canopy',
+  p:'FAO Irrigation and Drainage Paper 56. My code reproduces its worked Example 18 (3.88 mm per day). The canopy, wind-shelter and slope-direction multipliers are my estimates and are not from FAO.'},
+ {t:'Evaporation depth limits (FAO-56 Table 19)', c:'low', cl:'Source confidence: not verified. Answer confidence: low',
+  p:'I could not retrieve the table. The readily evaporable and total evaporable water values are mid-range numbers I recalled for each soil type.'},
+ {t:'Freeze and thaw', c:'med', cl:'Source confidence: medium. Answer confidence: low-medium',
+  p:'Trail-builder and soil-science descriptions agree on the mechanism: frozen ground is firm, thawing topsoil sits saturated over a frozen layer that cannot drain, and each cycle loosens soil. The 18-hour hold after thaw and the thresholds I used for frozen ground are my choices.'},
+ {t:'DuPont conditions', c:'med', cl:'Source confidence: medium. Answer confidence: medium',
+  p:'Soils are mostly well-drained sandy loams from granite (Evard, Edneyville and Ashe series), with clay-rich subsoil in places and bare granite domes at Big Rock and Cedar Rock. All singletrack closes for large events; the gravel roads stay open. Rainfall can exceed 80 in a year.'},
+ {t:'Trail sensor project with red, yellow, green and blue wetness states', c:'low', cl:'Not read',
+  p:'A public GitHub repository for a trail moisture sensor. The page fetch was rate-limited three times, so I only saw search snippets and took no thresholds from it.'},
+ {t:'Weather and soil data sources on the page', c:'med', cl:'Source confidence: medium-high. Answer confidence: medium',
+  p:'The December 5 forecast came from the National Weather Service forecast page. Open-Meteo (free forecast data, including a model estimate of soil moisture) and SoilGrids (a worldwide computer-made soil map, 250 m cells) are linked for you to open yourself. For DuPont, SoilGrids reads sand 46% and clay 29% at 0 to 5 cm, which is sandy clay loam. The county soil survey I used for the default says sandy loam. They disagree, and the soil survey is the better source.'},
+ {t:'Not found', c:'low', cl:'Gap',
+  p:'I found no study that measures rut depth against rainfall and soil moisture on mountain-bike trails, and no DuPont wetness measurements. Everything here is physics plus rules of thumb. A soil-moisture probe in the tread would do more than any further tuning.'}
+];
+$('evList').innerHTML = EV.map(function(e){ return '<article><h3>'+esc(e.t)+'</h3><p class="conf-'+e.c+'"><b>'+esc(e.cl)+'</b></p><p>'+esc(e.p)+'</p></article>'; }).join('');
+
+renderCalib();
+loadPreset(PRESETS[0]);
+(function init(){
+  var q = null; try { q = new URL(location.href).searchParams.get('zip'); } catch(e){}
+  var last = null; try { last = localStorage.getItem('twm-last-zip'); } catch(e){}
+  var z = T.cleanZip(q || last || '');
+  // Start the detail view on live DuPont data, then run the zip search if there is one.
+  var n = A.NETWORKS[0]; st.where = n.name + ' (starter network)'; liveLoad();
+  if(z){ $('zip').value = z; findTrails(); }
+})();
+})();
+</script>
+</body>
+</html>

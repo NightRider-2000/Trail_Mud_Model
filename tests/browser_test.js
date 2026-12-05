@@ -1,0 +1,135 @@
+// Browser tests (Playwright, Node). Every network call is intercepted and answered from tests/fixtures,
+// so this tests the page wiring, not the live services. Run: node build.js && node tests/browser_test.js
+// Uses require('playwright'); install with `npm i playwright` if it is not already available.
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const FX = f => fs.readFileSync(path.join(__dirname, 'fixtures', f), 'utf8');
+const PAGE = 'file://' + path.join(__dirname, '..', 'dist', 'index.html');
+const json = (r, body) => r.fulfill({ status: 200, body, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' } });
+
+// mode: 'ok' answers everything from fixtures; 'fail' fails every service; 'busy' makes the first Overpass server answer with its HTML error page.
+function router(mode, log) {
+  return r => {
+    const u = r.request().url();
+    if (u.startsWith('file:')) return r.continue();
+    log.push(u.split('?')[0]);
+    if (mode === 'fail') return r.fulfill({ status: 503, body: '{"error":true,"reason":"Test outage"}', contentType: 'application/json' });
+    if (u.includes('zippopotam')) return json(r, FX('zippopotam_28712.json'));
+    if (u.includes('interpreter')) {
+      if (mode === 'busy' && u.includes('overpass-api.de')) return r.fulfill({ status: 200, body: FX('overpass_busy_error.html'), contentType: 'text/html' });
+      return json(r, FX('overpass_subset_brevard.json'));
+    }
+    const qs = new URL(u).searchParams;
+    if (u.includes('/v1/elevation')) {
+      const n = qs.get('latitude').split(',').length, e = JSON.parse(FX('elevation_dupont_cross.json')).elevation;
+      return json(r, JSON.stringify({ elevation: Array.from({ length: n }, (_, i) => e[i % 5]) }));
+    }
+    if (u.includes('/v1/forecast')) {
+      const n = qs.get('latitude').split(',').length, L = JSON.parse(FX('openmeteo_two_locations.json'));
+      const out = Array.from({ length: n }, (_, i) => L[i % 2]);
+      return json(r, JSON.stringify(n === 1 ? out[0] : out));
+    }
+    if (u.includes('sdmdataaccess')) {
+      // Answer with the real rows, relabeled with the point ids the page sent.
+      const q = decodeURIComponent((r.request().postData() || '').replace(/\+/g, ' '));
+      const ids = [...q.matchAll(/SELECT '(p\d+)' AS pid/g)].map(m => m[1]);
+      const t = JSON.parse(FX('sda_three_points.json')).Table;
+      return json(r, JSON.stringify({ Table: [t[0]].concat(ids.map((id, i) => [id].concat(t[1 + (i % 3)].slice(1)))) }));
+    }
+    if (u.includes('soilgrids')) return json(r, FX('soilgrids_dupont.json'));
+    return r.abort(); // fonts and anything else
+  };
+}
+async function open(browser, mode, url) {
+  const pg = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errs = [], log = [];
+  pg.on('pageerror', e => errs.push(String(e)));
+  await pg.route('**/*', router(mode, log));
+  await pg.goto(PAGE + (url || ''));
+  return { pg, errs, log };
+}
+(async () => {
+  const b = await chromium.launch();
+  let n = 0; const ok = s => { n++; console.log('ok', s); };
+
+  // 1. Full automatic run from ?zip=
+  {
+    const { pg, errs, log } = await open(b, 'ok', '?zip=28712');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    await pg.waitForFunction(() => /Second opinion/.test(document.getElementById('sgMsg').textContent), null, { timeout: 10000 });
+    const steps = await pg.innerText('#srcSteps');
+    assert(/Brevard, NC/.test(steps) && /18 trails from OpenStreetMap/.test(steps), steps);
+    assert(/soil survey texture for 18 of 18/.test(steps), steps);
+    const rows = await pg.locator('#trailTable tbody tr').count(); assert.strictEqual(rows, 18);
+    assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by default');
+    assert(/Bracken Mountain Trail/.test(await pg.innerText('#vWhere')), 'nearest trail loaded into detail view');
+    assert(/Disagrees with the soil survey/.test(await pg.innerText('#sgMsg')));
+    assert.strictEqual(await pg.$eval('#pasteBox', d => d.open), false, 'fallback stays closed when fetches work');
+    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 1, 'one trail request');
+    assert.strictEqual(log.filter(u => u.includes('sdmdataaccess')).length, 2, 'one soil request for the list, one for the first detail point');
+    assert.deepStrictEqual(errs, []);
+    ok('zip search fills the table, detail view and second soil opinion from fixtures');
+
+    // Details button loads another trail; sorting works.
+    await pg.click('#trailTable th[data-sort="name"]');
+    const first = await pg.locator('#trailTable tbody tr td a').first().innerText();
+    assert.strictEqual(first, 'Alt Explorer');
+    await pg.locator('#trailTable tbody tr button').first().click();
+    assert(/^Alt Explorer · Blue/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
+    assert.strictEqual(await pg.locator('#dayTable tbody tr').count(), 14);
+    ok('sort by name and Details button');
+
+    // Second run within the cache time makes no new network requests.
+    const before = log.length;
+    await pg.click('#findBtn'); await pg.waitForSelector('#trailTable tbody tr');
+    await pg.waitForTimeout(300);
+    assert.strictEqual(log.length, before, 'cached: ' + log.slice(before).join(', '));
+    ok('repeat search is served from the cache');
+    await pg.screenshot({ path: path.join(__dirname, 'shot_area.png') });
+    await pg.close();
+  }
+
+  // 2. Busy first Overpass server -> falls through to the next one.
+  {
+    const { pg, log } = await open(b, 'busy', '');
+    await pg.evaluate(() => localStorage.clear());
+    await pg.fill('#zip', '28712'); await pg.click('#findBtn');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    assert(/maps\.mail\.ru/.test(await pg.innerText('#srcSteps')));
+    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 2);
+    ok('busy Overpass server falls back to the next server');
+    await pg.close();
+  }
+
+  // 3. Every service fails -> clear messages and the paste fallback opens.
+  {
+    const { pg, errs } = await open(b, 'fail', '');
+    await pg.evaluate(() => localStorage.clear());
+    await pg.waitForFunction(() => document.getElementById('pasteBox').open, null, { timeout: 15000 });
+    assert(/Weather fetch failed: Open-Meteo: Test outage/.test(await pg.innerText('#omMsg')), await pg.innerText('#omMsg'));
+    assert(/Soil survey lookup failed/.test(await pg.innerText('#sdaMsg')));
+    await pg.fill('#zip', '28712'); await pg.click('#findBtn');
+    await pg.waitForFunction(() => /data-s="err"/.test(document.getElementById('srcSteps').innerHTML), null, { timeout: 15000 });
+    assert(/Zip code lookup failed/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
+    // The paste fallback still works with a real response.
+    const one = JSON.stringify(JSON.parse(FX('openmeteo_two_locations.json'))[0]);
+    await pg.fill('#omPaste', one); await pg.click('#omImport');
+    assert(/^Filled \d+ days/.test(await pg.innerText('#omPasteMsg')), await pg.innerText('#omPasteMsg'));
+    await pg.fill('#sgPaste', FX('soilgrids_dupont.json')); await pg.click('#sgImport');
+    assert(/sandy clay loam/.test(await pg.innerText('#sgPasteMsg')));
+    assert.deepStrictEqual(errs, []);
+    ok('outage shows reasons and the paste fallback works');
+    await pg.close();
+  }
+
+  // 4. Bad zip code.
+  {
+    const { pg } = await open(b, 'ok', '');
+    await pg.fill('#zip', '123'); await pg.click('#findBtn');
+    assert(/5-digit/.test(await pg.innerText('#srcSteps')));
+    ok('bad zip code message');
+    await pg.close();
+  }
+  await b.close();
+  console.log(n, 'browser tests passed');
+})().catch(e => { console.error(e); process.exit(1); });

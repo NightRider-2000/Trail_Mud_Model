@@ -1,0 +1,434 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API 0.7.62.4 2390de5a",
+ "osm3s": {
+  "timestamp_osm_base": "2026-12-05T16:31:35Z",
+  "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+ },
+ "elements": [
+  {
+   "type": "way",
+   "id": 162987175,
+   "center": {
+    "lat": 35.17615,
+    "lon": -82.63547
+   },
+   "tags": {
+    "name": "Big Rock Trail",
+    "highway": "path",
+    "mtb:scale:imba": "3",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 319287808,
+   "center": {
+    "lat": 35.18581,
+    "lon": -82.60767
+   },
+   "tags": {
+    "name": "Three Lakes Trail",
+    "highway": "path",
+    "mtb:scale": "0",
+    "mtb:scale:imba": "0",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 319289350,
+   "center": {
+    "lat": 35.18538,
+    "lon": -82.60589
+   },
+   "tags": {
+    "highway": "path",
+    "mtb:scale": "0",
+    "surface": "unpaved"
+   }
+  },
+  {
+   "type": "way",
+   "id": 403172761,
+   "center": {
+    "lat": 35.21384,
+    "lon": -82.60767
+   },
+   "tags": {
+    "name": "Ridgeline Trail",
+    "highway": "path",
+    "mtb:scale": "2",
+    "mtb:scale:imba": "2",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 559245091,
+   "center": {
+    "lat": 35.17463,
+    "lon": -82.66005
+   },
+   "tags": {
+    "name": "Wilkie Trail",
+    "highway": "path",
+    "mtb:scale:imba": "2"
+   }
+  },
+  {
+   "type": "way",
+   "id": 99868527,
+   "center": {
+    "lat": 35.48317,
+    "lon": -82.62344
+   },
+   "tags": {
+    "name": "Homestead Trail",
+    "highway": "path",
+    "mtb:scale:imba": "1",
+    "surface": "ground",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 178174608,
+   "center": {
+    "lat": 35.48251,
+    "lon": -82.62665
+   },
+   "tags": {
+    "name": "Homestead Trail",
+    "highway": "footway",
+    "mtb:scale:imba": "1",
+    "surface": "ground",
+    "bicycle": "no"
+   }
+  },
+  {
+   "type": "way",
+   "id": 114869502,
+   "center": {
+    "lat": 35.47111,
+    "lon": -82.6346
+   },
+   "tags": {
+    "name": "Sleepy Gap Trail",
+    "highway": "path",
+    "mtb:scale:imba": "3",
+    "surface": "ground",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 163002615,
+   "center": {
+    "lat": 35.46744,
+    "lon": -82.63169
+   },
+   "tags": {
+    "name": "Sleepy Gap Trail",
+    "highway": "footway",
+    "mtb:scale:imba": "3",
+    "surface": "ground",
+    "bicycle": "no"
+   }
+  },
+  {
+   "type": "way",
+   "id": 114869515,
+   "center": {
+    "lat": 35.48189,
+    "lon": -82.65471
+   },
+   "tags": {
+    "name": "Greens Lick Trail",
+    "highway": "path",
+    "mtb:scale": "2",
+    "mtb:scale:imba": "3",
+    "surface": "ground",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 114869544,
+   "center": {
+    "lat": 35.47066,
+    "lon": -82.63901
+   },
+   "tags": {
+    "name": "Explorer Loop",
+    "highway": "path",
+    "mtb:scale:imba": "2",
+    "surface": "ground",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 114869517,
+   "center": {
+    "lat": 35.46899,
+    "lon": -82.6438
+   },
+   "tags": {
+    "name": "Alt Explorer",
+    "highway": "path",
+    "mtb:scale": "1",
+    "mtb:scale:imba": "2",
+    "surface": "ground",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 12461637,
+   "center": {
+    "lat": 34.94364,
+    "lon": -82.40126
+   },
+   "tags": {
+    "name": "Firetower Trail",
+    "highway": "path",
+    "mtb:scale": "1",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 49536646,
+   "center": {
+    "lat": 34.93404,
+    "lon": -82.38438
+   },
+   "tags": {
+    "name": "Sulphur Springs Trail",
+    "highway": "path",
+    "mtb:scale": "2",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 156570851,
+   "center": {
+    "lat": 34.93681,
+    "lon": -82.38745
+   },
+   "tags": {
+    "name": "Sulphur Springs Trail",
+    "highway": "path",
+    "mtb:scale": "3",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 49536498,
+   "center": {
+    "lat": 34.93607,
+    "lon": -82.38587
+   },
+   "tags": {
+    "name": "Sulphur Springs Trail",
+    "highway": "path",
+    "mtb:scale": "3",
+    "surface": "wood",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 50088357,
+   "center": {
+    "lat": 34.95017,
+    "lon": -82.38602
+   },
+   "tags": {
+    "name": "Pipsissewa Trail",
+    "highway": "path",
+    "mtb:scale": "2",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 82459765,
+   "center": {
+    "lat": 34.9407,
+    "lon": -82.38957
+   },
+   "tags": {
+    "name": "Parking lot connector",
+    "highway": "path",
+    "mtb:scale": "0",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 49536484,
+   "center": {
+    "lat": 34.93648,
+    "lon": -82.38652
+   },
+   "tags": {
+    "highway": "path",
+    "mtb:scale": "2",
+    "surface": "dirt",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 628901563,
+   "center": {
+    "lat": 35.33024,
+    "lon": -82.79745
+   },
+   "tags": {
+    "name": "Headwater Road",
+    "highway": "track",
+    "mtb:scale": "1",
+    "mtb:scale:imba": "1",
+    "surface": "gravel",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 903836402,
+   "center": {
+    "lat": 35.34005,
+    "lon": -82.791
+   },
+   "tags": {
+    "name": "Headwater Road",
+    "highway": "track",
+    "mtb:scale": "1",
+    "mtb:scale:imba": "1",
+    "surface": "gravel",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 1176704721,
+   "center": {
+    "lat": 35.53391,
+    "lon": -82.80171
+   },
+   "tags": {
+    "name": "Roll the Dice",
+    "highway": "path",
+    "mtb:scale:imba": "4"
+   }
+  },
+  {
+   "type": "way",
+   "id": 1231755712,
+   "center": {
+    "lat": 35.5266,
+    "lon": -82.79433
+   },
+   "tags": {
+    "name": "Champion",
+    "highway": "path",
+    "mtb:scale:imba": "4",
+    "bicycle": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 1061778318,
+   "center": {
+    "lat": 35.53364,
+    "lon": -82.80061
+   },
+   "tags": {
+    "name": "Clickbait",
+    "highway": "path",
+    "mtb:scale:imba": "3"
+   }
+  },
+  {
+   "type": "way",
+   "id": 1176986975,
+   "center": {
+    "lat": 35.53381,
+    "lon": -82.8015
+   },
+   "tags": {
+    "name": "Clickbait",
+    "highway": "path",
+    "mtb:scale:imba": "3"
+   }
+  },
+  {
+   "type": "way",
+   "id": 859247831,
+   "center": {
+    "lat": 35.27076,
+    "lon": -82.52091
+   },
+   "tags": {
+    "name": "High Rocks climb trail",
+    "highway": "cycleway",
+    "mtb:scale:imba": "1",
+    "surface": "dirt",
+    "bicycle": "designated"
+   }
+  },
+  {
+   "type": "way",
+   "id": 933955833,
+   "center": {
+    "lat": 35.27302,
+    "lon": -82.52235
+   },
+   "tags": {
+    "highway": "cycleway",
+    "mtb:scale:imba": "4"
+   }
+  },
+  {
+   "type": "way",
+   "id": 249742270,
+   "center": {
+    "lat": 35.24587,
+    "lon": -82.76659
+   },
+   "tags": {
+    "name": "Bracken Mountain Trail",
+    "highway": "path",
+    "mtb:scale:imba": "2",
+    "surface": "dirt",
+    "bicycle": "designated"
+   }
+  },
+  {
+   "type": "way",
+   "id": 249742685,
+   "center": {
+    "lat": 35.24249,
+    "lon": -82.75922
+   },
+   "tags": {
+    "name": "Bracken Mountain Trail",
+    "highway": "path",
+    "mtb:scale:imba": "2",
+    "surface": "dirt",
+    "bicycle": "designated"
+   }
+  }
+ ]
+}
