@@ -50,8 +50,23 @@ ok('trail grouping and filtering', () => {
   assert(all.trails.some(t => t.name === 'Three Lakes Trail') && all.trails.some(t => !t.named));
 });
 
+ok('trail length from geometry (synthetic out geom fixture) and from index len', () => {
+  const p = T.parseOverpass(fx('overpass_geom_synthetic.json'));
+  assert.strictEqual(p.elements[0].len, 1436); assert.deepStrictEqual(p.elements[0].center, { lat: 35.205, lon: -82.605 });
+  assert.strictEqual(p.elements[1].len, 1112); assert.deepStrictEqual(p.elements[1].center, { lat: 35.215, lon: -82.61 });
+  assert.strictEqual(p.elements[2].len, null);
+  const g2 = T.groupTrails(p.elements, { lat: 35.2, lon: -82.6 }, 60, {});
+  const tt = g2.trails.find(t => t.name === 'Test Trail');
+  assert.strictEqual(tt.lengthMi.toFixed(3), ((1436 + 1112) / 1609.344).toFixed(3)); assert.strictEqual(tt.lengthPartial, false);
+  assert.strictEqual(g2.trails.find(t => t.name === 'No Geometry').lengthMi, null);
+  assert.strictEqual(T.slimElement({ type: 'way', id: 9, center: { lat: 1, lon: 2 }, tags: {}, len: 500 }).len, 500);
+  const mixed = T.groupTrails([p.elements[0], Object.assign({}, p.elements[2], { center: { lat: 35.206, lon: -82.606 }, tags: { name: 'Test Trail', highway: 'path', 'mtb:scale:imba': '2' } })], { lat: 35.2, lon: -82.6 }, 60, {});
+  assert.strictEqual(mixed.trails[0].lengthPartial, true);
+});
+
 ok('overpass query', () => {
   const q = T.overpassQuery(35.2208, -82.7404, 60, false);
+  assert(q.endsWith('out geom;'));
   assert(q.includes('around:96561,35.22080,-82.74040') && q.includes('mtb:scale:imba') && !q.includes('"bicycle"="designated"'));
   assert(T.overpassQuery(35, -82, 60, true).includes('"bicycle"="designated"'));
 });

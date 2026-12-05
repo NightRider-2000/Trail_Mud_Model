@@ -11,6 +11,17 @@ function bboxOf(coords, b) {
   if (typeof coords[0] === 'number') { b[0] = Math.min(b[0], coords[1]); b[1] = Math.min(b[1], coords[0]); b[2] = Math.max(b[2], coords[1]); b[3] = Math.max(b[3], coords[0]); return b; }
   coords.forEach(c => bboxOf(c, b)); return b;
 }
+// Length in meters of a LineString or Polygon outline (lon, lat pairs).
+function lengthM(coords) {
+  if (typeof coords[0][0] !== 'number') return coords.reduce((s, c) => s + lengthM(c), 0);
+  const r = Math.PI / 180; let m = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const [lo1, la1] = coords[i - 1], [lo2, la2] = coords[i];
+    const h = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2;
+    m += 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  return m;
+}
 function wanted(t) {
   if (!HW.test(t.highway || '')) return false;
   if (t['mtb:scale'] != null || t['mtb:scale:imba'] != null) return true;
@@ -42,8 +53,9 @@ async function main() {
       bboxOf([[b[1], b[0]], [b[3], b[2]]], area);
       const lat = +((b[0] + b[2]) / 2).toFixed(5), lon = +((b[1] + b[3]) / 2).toFixed(5);
       const tags = {}; KEEP.forEach(k => { if (t[k] != null) tags[k] = String(t[k]); });
+      const len = Math.round(lengthM(f.geometry.coordinates));
       const key = Math.floor(lat) + '_' + Math.floor(lon);
-      (tiles[key] = tiles[key] || []).push({ type: { w: 'way', n: 'node', r: 'relation' }[m[1]], id: +m[2], center: { lat, lon }, tags });
+      (tiles[key] = tiles[key] || []).push({ type: { w: 'way', n: 'node', r: 'relation' }[m[1]], id: +m[2], center: { lat, lon }, tags, len });
       n++;
     });
     covered.push({ name, ways: n, bbox: area.map(x => +x.toFixed(3)) });
