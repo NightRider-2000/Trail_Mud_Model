@@ -1,0 +1,286 @@
+/* Trail search and batch evaluation (global TrailArea). No screen code and no network calls here:
+   these functions build request URLs and queries, parse responses, group trails, and run the model.
+   The network side is in src/live.js. Everything here is testable in Node against tests/fixtures. */
+(function (root) {
+  'use strict';
+  var M = root.TrailModel, A = root.TrailApp;
+  var MI_KM = 1.609344;
+
+  // ---------- zip code (Zippopotam.us) ----------
+  function zipUrl(zip) { return 'https://api.zippopotam.us/us/' + encodeURIComponent(zip); }
+  function cleanZip(s) {
+    var m = String(s || '').trim().match(/^(\d{5})(?:-\d{4})?$/);
+    return m ? m[1] : null;
+  }
+  function parseZip(text) {
+    var o = JSON.parse(text);
+    var p = o && o.places && o.places[0];
+    if (!p) throw new Error('No place found for that zip code.');
+    var lat = parseFloat(p.latitude), lon = parseFloat(p.longitude);
+    if (isNaN(lat) || isNaN(lon)) throw new Error('The zip code service returned no coordinates.');
+    return { zip: o['post code'], lat: lat, lon: lon, place: p['place name'], state: p['state abbreviation'] || p.state };
+  }
+
+  // ---------- geometry ----------
+  function distKm(aLat, aLon, bLat, bLon) {
+    var r = Math.PI / 180, dLat = (bLat - aLat) * r, dLon = (bLon - aLon) * r;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function distMi(aLat, aLon, bLat, bLon) { return distKm(aLat, aLon, bLat, bLon) / MI_KM; }
+
+  // ---------- difficulty ----------
+  // OpenStreetMap mtb:scale:imba: 0 easiest (white circle), 1 easy (green circle), 2 intermediate (blue square),
+  // 3 difficult (black diamond), 4 extremely difficult (double black diamond).
+  // mtb:scale is the European Singletrail scale S0..S6 (technical difficulty only). Converting it to colors is
+  // an approximation chosen here: S0 green, S1 blue, S2 black, S3 and up double black.
+  var LEVELS = [
+    { key: 'white', label: 'Easiest (white)', short: 'White' },
+    { key: 'green', label: 'Easy (green)', short: 'Green' },
+    { key: 'blue', label: 'Intermediate (blue)', short: 'Blue' },
+    { key: 'black', label: 'Difficult (black)', short: 'Black' },
+    { key: 'dblack', label: 'Extremely difficult (double black)', short: 'Double black' }
+  ];
+  function difficultyOf(tags) {
+    tags = tags || {};
+    var im = tags['mtb:scale:imba'];
+    if (im != null && /^[0-4]$/.test(String(im).trim())) return { level: parseInt(im, 10), src: 'imba' };
+    var sc = tags['mtb:scale'];
+    var m = sc != null ? String(sc).trim().match(/^([0-6])/) : null;
+    if (m) { var s = parseInt(m[1], 10); return { level: Math.min(4, s + 1), src: 'singletrail' }; }
+    return { level: null, src: null };
+  }
+
+  // ---------- trails (OpenStreetMap via Overpass) ----------
+  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  var HW = '[highway~"^(path|track|cycleway|bridleway|footway)$"]';
+  function overpassQuery(lat, lon, radiusMi, includeUnrated) {
+    var a = '(around:' + Math.round(radiusMi * MI_KM * 1000) + ',' + lat.toFixed(5) + ',' + lon.toFixed(5) + ')';
+    var q = '[out:json][timeout:90];(' +
+      'way' + HW + '["mtb:scale:imba"]' + a + ';' +
+      'way' + HW + '["mtb:scale"]' + a + ';' +
+      'relation["route"="mtb"]["mtb:scale:imba"]' + a + ';';
+    if (includeUnrated) q += 'way[highway~"^(path|track|cycleway|bridleway)$"]["mtb"~"^(yes|designated)$"]' + a + ';' +
+      'way[highway~"^(path|cycleway|bridleway)$"]["bicycle"="designated"]' + a + ';';
+    return q + ');out tags center;';
+  }
+  function parseOverpass(text) {
+    var t = String(text || '').trim();
+    if (t.charAt(0) !== '{') {
+      var m = t.match(/Error<\/strong>:\s*([^<]+)/) || t.match(/^#\s*(.+)$/m);
+      throw new Error('Trail server answered with an error' + (m ? ': ' + m[1].trim().slice(0, 140) : '.'));
+    }
+    var o = JSON.parse(t);
+    if (o.remark && /error|timed out/i.test(o.remark) && !(o.elements && o.elements.length)) throw new Error('Trail server: ' + o.remark);
+    return { elements: o.elements || [], osmBase: o.osm3s && o.osm3s.timestamp_osm_base };
+  }
+  function bikeAllowed(t) {
+    if (t.bicycle === 'no' || t.mtb === 'no' || t.access === 'no' || t.access === 'private' || t.bicycle === 'private') return false;
+    if (t.highway === 'footway' && t.bicycle !== 'yes' && t.bicycle !== 'designated' && t.bicycle !== 'permissive') return false;
+    return true;
+  }
+  // elements -> trails. Ways are grouped by name, then split into clusters more than 3 km apart.
+  // opts: {minLevel (default 1 = green), includeUnrated, includeUnnamed}
+  function groupTrails(elements, origin, radiusMi, opts) {
+    opts = opts || {};
+    var minLevel = opts.minLevel == null ? 1 : opts.minLevel;
+    var groups = {}, order = [];
+    var dropped = { noBikes: 0, belowLevel: 0, unrated: 0, unnamed: 0, outside: 0 };
+    elements.forEach(function (e) {
+      var t = e.tags || {}, c = e.center || (e.lat != null ? { lat: e.lat, lon: e.lon } : null);
+      if (!c) return;
+      if (!bikeAllowed(t)) { dropped.noBikes++; return; }
+      var d = difficultyOf(t);
+      if (d.level == null && !opts.includeUnrated) { dropped.unrated++; return; }
+      if (d.level != null && d.level < minLevel) { dropped.belowLevel++; return; }
+      if (!t.name && !opts.includeUnnamed) { dropped.unnamed++; return; }
+      if (distMi(origin.lat, origin.lon, c.lat, c.lon) > radiusMi) { dropped.outside++; return; }
+      var key = (t.name || '').toLowerCase().trim();
+      var list = groups[key] || (groups[key] = []);
+      if (list.length === 0) order.push(key);
+      var hit = null;
+      for (var i = 0; i < list.length; i++) if (distKm(list[i].seed.lat, list[i].seed.lon, c.lat, c.lon) < 3) { hit = list[i]; break; }
+      if (!hit) { hit = { seed: c, ways: [] }; list.push(hit); }
+      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d });
+    });
+    var trails = [];
+    order.forEach(function (key) {
+      groups[key].forEach(function (g, gi) {
+        var w = g.ways, mLat = 0, mLon = 0;
+        w.forEach(function (x) { mLat += x.lat / w.length; mLon += x.lon / w.length; });
+        var rep = w[0], best = 1e9;
+        w.forEach(function (x) { var dd = distKm(mLat, mLon, x.lat, x.lon); if (dd < best) { best = dd; rep = x; } });
+        var lv = w.map(function (x) { return x.d.level; }).filter(function (x) { return x != null; });
+        var srcs = w.map(function (x) { return x.d.src; });
+        var surf = {}, hw = {};
+        w.forEach(function (x) { if (x.tags.surface) surf[x.tags.surface] = (surf[x.tags.surface] || 0) + 1; hw[x.tags.highway] = (hw[x.tags.highway] || 0) + 1; });
+        var top = function (o) { var k = null; Object.keys(o).forEach(function (q) { if (k == null || o[q] > o[k]) k = q; }); return k; };
+        var surface = top(surf), highway = top(hw);
+        trails.push({
+          id: 't' + trails.length, name: rep.tags.name || 'Unnamed trail', named: !!rep.tags.name,
+          level: lv.length ? Math.max.apply(null, lv) : null, levelMin: lv.length ? Math.min.apply(null, lv) : null,
+          src: srcs.indexOf('imba') >= 0 ? 'imba' : (srcs.indexOf('singletrail') >= 0 ? 'singletrail' : null),
+          lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
+          ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
+          slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
+        });
+      });
+    });
+    trails.sort(function (a, b) { return a.distMi - b.distMi; });
+    return { trails: trails, dropped: dropped };
+  }
+  function levelText(t) {
+    if (t.level == null) return 'Not rated';
+    var s = LEVELS[t.level].short;
+    if (t.levelMin != null && t.levelMin !== t.level) s = LEVELS[t.levelMin].short + ' to ' + s.toLowerCase();
+    return s;
+  }
+
+  // ---------- weather (Open-Meteo, many locations in one call) ----------
+  // Trails are grouped into cells of `step` degrees (0.1 deg is about 11 km north-south). Every trail in a cell
+  // gets the weather of the cell center. Open-Meteo's own grid in the US is about 3 to 11 km depending on model.
+  function weatherCells(trails, step) {
+    step = step || 0.1;
+    var cells = {}, out = [];
+    trails.forEach(function (t) {
+      var la = Math.round(t.lat / step) * step, lo = Math.round(t.lon / step) * step;
+      var key = la.toFixed(2) + ',' + lo.toFixed(2);
+      if (!cells[key]) { cells[key] = { key: key, lat: +la.toFixed(3), lon: +lo.toFixed(3), trails: [] }; out.push(cells[key]); }
+      cells[key].trails.push(t.id); t.cell = key;
+    });
+    return out;
+  }
+  var DAILY = 'temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_hours,relative_humidity_2m_mean,cloud_cover_mean,wind_speed_10m_mean';
+  function openMeteoMultiUrl(points, pastDays, forecastDays) {
+    return 'https://api.open-meteo.com/v1/forecast?latitude=' + points.map(function (p) { return p.lat; }).join(',') +
+      '&longitude=' + points.map(function (p) { return p.lon; }).join(',') + '&daily=' + DAILY +
+      '&past_days=' + (pastDays == null ? 7 : pastDays) + '&forecast_days=' + (forecastDays == null ? 7 : forecastDays) +
+      '&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto';
+  }
+  function parseOpenMeteoMulti(text) {
+    var o = JSON.parse(text);
+    if (o && o.error) throw new Error(o.reason || 'The weather service returned an error.');
+    return Array.isArray(o) ? o : [o];
+  }
+  // Local date and hour at the location, from the response's UTC offset.
+  function localNow(loc, nowMs) {
+    var d = new Date((nowMs == null ? Date.now() : nowMs) + (loc.utc_offset_seconds || 0) * 1000);
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return { date: d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()), hour: d.getUTCHours() };
+  }
+  // Rain totals around now, from the day rows (inches). Past days are weather-model values, not rain gauges.
+  function rainSummary(days, nowDay) {
+    var sum = function (a, b) { var s = 0; for (var i = Math.max(0, a); i < Math.min(days.length, b); i++) s += days[i].rain || 0; return Math.round(s * 100) / 100; };
+    return { past2: sum(nowDay - 2, nowDay), today: sum(nowDay, nowDay + 1), past7: sum(nowDay - 7, nowDay), next2: sum(nowDay + 1, nowDay + 3) };
+  }
+
+  // ---------- soil (USDA Soil Data Access) ----------
+  var SDA_URL = 'https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest';
+  // One query for many points: for each point, the map unit under it, that unit's largest component, and that
+  // component's top horizon that has sand data. Point ids are generated by the page (p0, p1, ...), never user text.
+  function sdaQuery(points) {
+    var pick = points.map(function (p) {
+      if (!/^[A-Za-z0-9_]+$/.test(p.id)) throw new Error('bad point id');
+      return "SELECT '" + p.id + "' AS pid, mukey FROM SDA_Get_Mukey_from_intersection_with_WktWgs84('point(" + (+p.lon).toFixed(5) + ' ' + (+p.lat).toFixed(5) + ")')";
+    }).join(' UNION ALL ');
+    return 'SELECT p.pid, mu.muname, c.compname, c.comppct_r, c.drainagecl, h.hzdept_r, h.hzdepb_r, h.sandtotal_r, h.silttotal_r, h.claytotal_r ' +
+      'FROM (' + pick + ') p INNER JOIN mapunit mu ON mu.mukey=p.mukey ' +
+      'INNER JOIN component c ON c.mukey=mu.mukey AND c.cokey=(SELECT TOP 1 c2.cokey FROM component c2 WHERE c2.mukey=mu.mukey ORDER BY c2.comppct_r DESC) ' +
+      'INNER JOIN chorizon h ON h.cokey=c.cokey AND h.hzdept_r=(SELECT MIN(h2.hzdept_r) FROM chorizon h2 WHERE h2.cokey=c.cokey AND h2.sandtotal_r IS NOT NULL)';
+  }
+  function sdaBody(points) { return 'query=' + encodeURIComponent(sdaQuery(points)) + '&format=' + encodeURIComponent('JSON+COLUMNNAME'); }
+  function parseSda(text) {
+    var o = JSON.parse(text), out = {};
+    var rows = (o && o.Table) || [];
+    if (!rows.length) return out; // no rows means no survey data at any of the points
+    var head = rows[0], ix = {};
+    head.forEach(function (h, i) { ix[h] = i; });
+    rows.slice(1).forEach(function (r) {
+      var sand = parseFloat(r[ix.sandtotal_r]), clay = parseFloat(r[ix.claytotal_r]), silt = parseFloat(r[ix.silttotal_r]);
+      if (isNaN(sand) || isNaN(clay)) return;
+      var tex = A.textureClass(sand, clay);
+      out[r[ix.pid]] = { muname: r[ix.muname], compname: r[ix.compname], pct: +r[ix.comppct_r], drainage: r[ix.drainagecl],
+        top: +r[ix.hzdept_r], bottom: +r[ix.hzdepb_r], sand: sand, silt: isNaN(silt) ? 100 - sand - clay : silt, clay: clay, tex: tex, preset: A.TEX_PRESET[tex] };
+    });
+    return out;
+  }
+
+  // ---------- terrain (Open-Meteo elevation API, Copernicus 90 m elevation model) ----------
+  // Five points per trail: center, then north, east, south and west at distance d (m).
+  function terrainPoints(lat, lon, d) {
+    d = d || 100;
+    var dLat = d / 111320, dLon = d / (111320 * Math.cos(lat * Math.PI / 180));
+    return [[lat, lon], [lat + dLat, lon], [lat, lon + dLon], [lat - dLat, lon], [lat, lon - dLon]];
+  }
+  function elevationUrl(pts) {
+    return 'https://api.open-meteo.com/v1/elevation?latitude=' + pts.map(function (p) { return p[0].toFixed(5); }).join(',') +
+      '&longitude=' + pts.map(function (p) { return p[1].toFixed(5); }).join(',');
+  }
+  function parseElevation(text) {
+    var o = JSON.parse(text);
+    if (o.error) throw new Error(o.reason || 'Elevation service error.');
+    if (!o.elevation) throw new Error('No elevation values in the response.');
+    return o.elevation;
+  }
+  // e = [center, north, east, south, west] in m. Returns slope and the compass direction the ground faces (downhill).
+  function terrainFrom(e, d) {
+    d = d || 100;
+    var dzdx = (e[2] - e[4]) / (2 * d), dzdy = (e[1] - e[3]) / (2 * d);
+    var g = Math.sqrt(dzdx * dzdx + dzdy * dzdy);
+    var slopeDeg = Math.atan(g) * 180 / Math.PI;
+    var az = (Math.atan2(-dzdx, -dzdy) * 180 / Math.PI + 360) % 360;
+    var aspect = 'flat';
+    if (slopeDeg >= 4) aspect = (az >= 135 && az <= 225) ? 'south' : ((az >= 315 || az <= 45) ? 'north' : 'ew');
+    var names = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+    var relief = Math.max.apply(null, e) - Math.min.apply(null, e);
+    return { elev: e[0], slopePct: g * 100, slopeDeg: slopeDeg, facingDeg: az, facing: names[Math.round(az / 45) % 8], aspect: aspect, relief: relief };
+  }
+  function hilliness(t) {
+    if (!t) return null;
+    if (t.slopePct < 5) return 'gentle';
+    if (t.slopePct < 15) return 'rolling';
+    if (t.slopePct < 30) return 'hilly';
+    return 'steep';
+  }
+
+  // ---------- model run for one trail ----------
+  // wx: one Open-Meteo location object. soil: parseSda entry or null. terrain: terrainFrom result or null.
+  // opts: {canopy, nowMs}
+  function evaluate(trail, wx, soil, terrain, opts) {
+    opts = opts || {};
+    var ln = localNow(wx, opts.nowMs);
+    var p = A.parseOpenMeteo(JSON.stringify(wx), ln.date, ln.hour, { back: 7, span: 14 });
+    var st = { soil: soil && soil.preset ? soil.preset : 'loam', soilFrom: soil && soil.preset ? 'survey' : 'assumed',
+      canopy: opts.canopy || 'mixed', aspect: terrain ? terrain.aspect : 'flat', subsoil: 'free',
+      surface: trail.slab ? 'slab' : 'tread', antecedent: 'normal', startDate: p.startDate, days: p.days,
+      nowDay: p.nowDay, nowHour: p.nowHour, lat: trail.lat, lon: trail.lon,
+      z: terrain && terrain.elev != null ? terrain.elev : (wx.elevation != null ? wx.elevation : 700),
+      slope: terrain ? Math.min(35, terrain.slopeDeg) : null };
+    var cfg = A.buildCfg(st), sim = M.simulate(cfg), v = A.verdict(st, cfg, sim);
+    return { st: st, cfg: cfg, sim: sim, v: v, rain: rainSummary(p.days, p.nowDay), defaults: p.defaults };
+  }
+
+  // 1-degree tile keys ("35_-83") that a circle of radiusMi around a point touches.
+  function tilesFor(lat, lon, radiusMi) {
+    var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180)), out = [];
+    for (var a = Math.floor(lat - dLat); a <= Math.floor(lat + dLat); a++)
+      for (var b = Math.floor(lon - dLon); b <= Math.floor(lon + dLon); b++) out.push(a + '_' + b);
+    return out;
+  }
+  // True when the circle's bounding box reaches outside every covered bounding box.
+  function circleLeavesCover(lat, lon, radiusMi, covered) {
+    var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180));
+    var pts = [[lat + dLat, lon], [lat - dLat, lon], [lat, lon + dLon], [lat, lon - dLon]];
+    return pts.some(function (p) { return !(covered || []).some(function (c) { var b = c.bbox; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; }); });
+  }
+  function chunk(a, n) { var out = []; for (var i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; }
+
+  root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
+    OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
+    weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
+    SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
+    terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
+    evaluate: evaluate, chunk: chunk, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailArea;
+})(typeof window !== 'undefined' ? window : globalThis);

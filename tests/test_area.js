@@ -1,0 +1,121 @@
+// Node tests for src/area.js against the real responses in tests/fixtures. Run: node tests/test_area.js
+const fs = require('fs'), path = require('path'), assert = require('assert');
+global.TrailModel = require('../src/model.js');
+global.TrailApp = require('../src/app_logic.js');
+const T = require('../src/area.js');
+const fx = f => fs.readFileSync(path.join(__dirname, 'fixtures', f), 'utf8');
+let n = 0; const ok = (name, fn) => { fn(); n++; console.log('ok', name); };
+
+ok('zip parse', () => {
+  const z = T.parseZip(fx('zippopotam_28712.json'));
+  assert.strictEqual(z.place, 'Brevard'); assert.strictEqual(z.state, 'NC');
+  assert(Math.abs(z.lat - 35.2208) < 1e-6 && Math.abs(z.lon + 82.7404) < 1e-6);
+  assert.strictEqual(T.cleanZip(' 28712-1234 '), '28712'); assert.strictEqual(T.cleanZip('2871'), null);
+  assert.throws(() => T.parseZip('{}'), /No place/);
+});
+
+ok('difficulty mapping', () => {
+  assert.deepStrictEqual(T.difficultyOf({ 'mtb:scale:imba': '3' }), { level: 3, src: 'imba' });
+  assert.deepStrictEqual(T.difficultyOf({ 'mtb:scale:imba': '2', 'mtb:scale': '3' }), { level: 2, src: 'imba' });
+  assert.deepStrictEqual(T.difficultyOf({ 'mtb:scale': '1+' }), { level: 2, src: 'singletrail' });
+  assert.deepStrictEqual(T.difficultyOf({ 'mtb:scale': '5' }), { level: 4, src: 'singletrail' });
+  assert.deepStrictEqual(T.difficultyOf({}), { level: null, src: null });
+});
+
+ok('overpass errors are detected', () => {
+  assert.throws(() => T.parseOverpass(fx('overpass_busy_error.html')), /too busy/);
+  assert.throws(() => T.parseOverpass(fx('overpass_502.txt')), /502/);
+});
+
+const origin = T.parseZip(fx('zippopotam_28712.json'));
+const ov = T.parseOverpass(fx('overpass_subset_brevard.json'));
+const g = T.groupTrails(ov.elements, origin, 60, {});
+const by = name => g.trails.filter(t => t.name === name);
+ok('trail grouping and filtering', () => {
+  assert.strictEqual(ov.osmBase, '2026-12-05T16:31:35Z');
+  assert.strictEqual(by('Three Lakes Trail').length, 0, 'white trail dropped by default');
+  assert.strictEqual(by('Sleepy Gap Trail').length, 1, 'bicycle=no footway dropped, path kept');
+  assert.strictEqual(by('Sleepy Gap Trail')[0].ways.length, 1);
+  assert.strictEqual(by('Homestead Trail')[0].ways.length, 1);
+  const ss = by('Sulphur Springs Trail'); assert.strictEqual(ss.length, 1); assert.strictEqual(ss[0].ways.length, 3);
+  assert.strictEqual(ss[0].level, 4); assert.strictEqual(ss[0].levelMin, 3); assert.strictEqual(ss[0].src, 'singletrail');
+  assert.strictEqual(T.levelText(ss[0]), 'Black to double black');
+  assert.strictEqual(by('Big Rock Trail')[0].level, 3);
+  assert.strictEqual(g.trails.filter(t => !t.named).length, 0, 'unnamed dropped by default');
+  assert(g.dropped.unnamed >= 2 && g.dropped.noBikes === 2 && g.dropped.belowLevel >= 1);
+  for (let i = 1; i < g.trails.length; i++) assert(g.trails[i].distMi >= g.trails[i - 1].distMi, 'sorted by distance');
+  assert(g.trails.every(t => t.distMi <= 60));
+  const near = T.groupTrails(ov.elements, origin, 10, {}); assert(near.trails.length < g.trails.length && near.dropped.outside > 0);
+  const all = T.groupTrails(ov.elements, origin, 60, { minLevel: 0, includeUnnamed: true });
+  assert(all.trails.some(t => t.name === 'Three Lakes Trail') && all.trails.some(t => !t.named));
+});
+
+ok('overpass query', () => {
+  const q = T.overpassQuery(35.2208, -82.7404, 60, false);
+  assert(q.includes('around:96561,35.22080,-82.74040') && q.includes('mtb:scale:imba') && !q.includes('"bicycle"="designated"'));
+  assert(T.overpassQuery(35, -82, 60, true).includes('"bicycle"="designated"'));
+});
+
+ok('weather cells and multi-location parse', () => {
+  const cells = T.weatherCells(g.trails, 0.1);
+  assert(cells.length < g.trails.length && cells.length >= 4);
+  assert(g.trails.every(t => cells.some(c => c.key === t.cell)));
+  const url = T.openMeteoMultiUrl(cells.slice(0, 2));
+  assert(url.includes('latitude=' + cells[0].lat + ',' + cells[1].lat) && url.includes('past_days=7'));
+  const locs = T.parseOpenMeteoMulti(fx('openmeteo_two_locations.json'));
+  assert.strictEqual(locs.length, 2); assert.strictEqual(locs[1].location_id, 1);
+  assert.strictEqual(T.parseOpenMeteoMulti(JSON.stringify(locs[0])).length, 1);
+  assert.throws(() => T.parseOpenMeteoMulti('{"error":true,"reason":"Latitude must be in range"}'), /Latitude/);
+  const ln = T.localNow(locs[0], Date.parse('2026-12-05T16:30:00Z'));
+  assert.deepStrictEqual(ln, { date: '2026-12-05', hour: 11 });
+});
+
+ok('real Open-Meteo response has every daily variable (no defaults used)', () => {
+  const loc = T.parseOpenMeteoMulti(fx('openmeteo_two_locations.json'))[0];
+  const p = TrailApp.parseOpenMeteo(JSON.stringify(loc), '2026-12-05', 11, { back: 7, span: 14 });
+  assert.deepStrictEqual(p.defaults, []);
+  assert.strictEqual(p.days.length, 14); assert.strictEqual(p.nowDay, 7); assert.strictEqual(p.startDate, '2026-11-28');
+  assert.strictEqual(p.days[6].rain, 1.36); assert.strictEqual(p.days[6].rh, 10);
+  const r = T.rainSummary(p.days, p.nowDay);
+  assert.strictEqual(r.past2, 1.36); assert.strictEqual(r.next2, 1.59);
+  const old = TrailApp.parseOpenMeteo(JSON.stringify(loc), '2026-12-05', 11); // default window unchanged
+  assert.strictEqual(old.days.length, 8); assert.strictEqual(old.nowDay, 1); // yesterday + today + 6 forecast days left in this response
+});
+
+ok('soil survey parse', () => {
+  const s = T.parseSda(fx('sda_three_points.json'));
+  assert.strictEqual(s.a.compname, 'Ashe'); assert.strictEqual(s.a.tex, 'sandy loam'); assert.strictEqual(s.a.preset, 'dupont');
+  assert.strictEqual(s.b.tex, 'sandy loam'); assert.strictEqual(s.c.clay, 18.5);
+  assert.deepStrictEqual(T.parseSda('{}'), {});
+  const q = T.sdaQuery([{ id: 'p0', lat: 35.2, lon: -82.6 }]);
+  assert(q.includes("point(-82.60000 35.20000)"));
+  assert.throws(() => T.sdaQuery([{ id: "x' OR 1=1", lat: 1, lon: 1 }]));
+  const sg = TrailApp.parseSoilGrids(fx('soilgrids_dupont.json'));
+  assert.strictEqual(sg.tex, 'sandy clay loam'); // the expected disagreement with the survey
+});
+
+ok('terrain from elevation', () => {
+  const e = T.parseElevation(fx('elevation_dupont_cross.json'));
+  const t = T.terrainFrom(e, 100);
+  assert(Math.abs(t.slopePct - 12.18) < 0.05, t.slopePct);
+  assert(Math.abs(t.facingDeg - 70.8) < 0.5, t.facingDeg);
+  assert.strictEqual(t.facing, 'east'); assert.strictEqual(t.aspect, 'ew');
+  assert.strictEqual(T.terrainFrom([100, 100, 100, 130, 100]).aspect, 'north');
+  assert.strictEqual(T.terrainFrom([100, 130, 100, 70, 100]).aspect, 'south');
+  assert.strictEqual(T.terrainFrom([100, 100, 100, 100, 100]).aspect, 'flat');
+  assert.strictEqual(T.terrainPoints(35.2, -82.6, 100).length, 5);
+});
+
+ok('evaluate one trail end to end', () => {
+  const loc = T.parseOpenMeteoMulti(fx('openmeteo_two_locations.json'))[0];
+  const soil = T.parseSda(fx('sda_three_points.json')).a;
+  const terr = T.terrainFrom(T.parseElevation(fx('elevation_dupont_cross.json')));
+  const tr = by('Ridgeline Trail')[0];
+  const r = T.evaluate(tr, loc, soil, terr, { nowMs: Date.parse('2026-12-05T16:30:00Z') });
+  assert.strictEqual(r.st.soil, 'dupont'); assert.strictEqual(r.st.aspect, 'ew'); assert.strictEqual(r.cfg.slope.toFixed(1), '6.9');
+  assert(['ok', 'warn', 'bad', 'frozen'].includes(r.v.level));
+  console.log('   Ridgeline on 12/5 11 AM:', r.v.head, '| model ok:', r.v.okLabel, '| plan:', r.v.planLabel, '| rain past 2 days', r.rain.past2, 'in');
+  const noSoil = T.evaluate(tr, loc, null, null, { nowMs: Date.parse('2026-12-05T16:30:00Z') });
+  assert.strictEqual(noSoil.st.soil, 'loam'); assert.strictEqual(noSoil.st.soilFrom, 'assumed'); assert.strictEqual(noSoil.cfg.slope, 12);
+});
+console.log(n, 'tests passed');

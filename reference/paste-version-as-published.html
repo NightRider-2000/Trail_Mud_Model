@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wet Trail Damage Model</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Plan: field-notebook tool. Slate-green paper, deep teal accent, separate traffic-light semantics.
+   Layout: verdict first, then inputs, then the hour-by-hour ribbon chart, then evidence. */
+:root{--bg:#eef1ec;--panel:#f9faf7;--ink:#17231f;--mute:#5b6b64;--line:#cfd7cf;--acc:#0e6a6a;--acc-ink:#ffffff;
+--ok:#2d7a3b;--warn:#b0741a;--bad:#b3261e;--frz:#4b6fa5;--okbg:#dcefd9;--warnbg:#f6e8c8;--badbg:#f6d9d5;--frzbg:#dbe5f4;
+--display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101815;--panel:#17211d;--ink:#e4ece7;--mute:#9bada5;--line:#2c3b35;--acc:#4fc3bd;--acc-ink:#062321;
+--ok:#6fcf80;--warn:#e3a94d;--bad:#ff8a80;--frz:#8fb2e8;--okbg:#1d3524;--warnbg:#3a2f16;--badbg:#44211e;--frzbg:#1c2b44;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101815;--panel:#17211d;--ink:#e4ece7;--mute:#9bada5;--line:#2c3b35;--acc:#4fc3bd;--acc-ink:#062321;
+--ok:#6fcf80;--warn:#e3a94d;--bad:#ff8a80;--frz:#8fb2e8;--okbg:#1d3524;--warnbg:#3a2f16;--badbg:#44211e;--frzbg:#1c2b44;color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--body)}
+h1,h2,h3{font-family:var(--display);line-height:1.1;margin:0;text-wrap:balance}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px 56px;display:flex;flex-direction:column;gap:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+<style>
+header .kicker{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+header h1{font-size:clamp(30px,7vw,48px);font-weight:800;margin:8px 0 6px}
+header p{margin:0;max-width:62ch;color:var(--mute)}
+</style>
+<div class="kicker">DuPont State Recreational Forest · Brevard NC</div>
+<h1>Wet Trail Damage Model</h1>
+<p>Estimates when a trail surface is wet enough that tires rut and compact it. It is a heuristic water-balance model, checked against published wait-time rules. It is not a measurement of any real trail.</p>
+</header>
+
+<section id="verdict" aria-live="polite">
+<style>
+#verdict{border:1px solid var(--line);background:var(--panel);border-radius:10px;overflow:hidden}
+#verdict .top{display:flex;gap:14px;align-items:center;padding:16px;border-left:10px solid var(--mute)}
+#verdict[data-level="ok"] .top{border-color:var(--ok);background:var(--okbg)}
+#verdict[data-level="warn"] .top{border-color:var(--warn);background:var(--warnbg)}
+#verdict[data-level="bad"] .top{border-color:var(--bad);background:var(--badbg)}
+#verdict[data-level="frozen"] .top{border-color:var(--frz);background:var(--frzbg)}
+#verdict h2{font-size:clamp(22px,5vw,30px);font-weight:800}
+#verdict .asof{font:400 13px var(--mono);color:var(--mute);margin-top:4px}
+#verdict .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1px;background:var(--line)}
+#verdict .cell{background:var(--panel);padding:14px 16px}
+#verdict .cell b{display:block;font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-bottom:6px}
+#verdict .cell .big{font:800 22px/1.15 var(--display)}
+#verdict .cell small{display:block;color:var(--mute);margin-top:4px;font-size:13px}
+#verdict .plan{padding:14px 16px;border-top:1px solid var(--line)}
+#verdict .plan p{margin:0 0 6px;max-width:68ch}
+.chip{display:inline-block;font:500 12px var(--mono);padding:2px 8px;border-radius:99px;border:1px solid currentColor}
+</style>
+<div class="top"><div><h2 id="vHead">Loading model…</h2><div class="asof" id="vAsof"></div></div></div>
+<div class="grid">
+ <div class="cell"><b>Model: earliest low-risk time</b><div class="big" id="vModel">…</div><small id="vModelNote"></small></div>
+ <div class="cell"><b>Rule of thumb window</b><div class="big" id="vRule">…</div><small id="vRuleNote"></small></div>
+ <div class="cell"><b>Plan on</b><div class="big" id="vPlan">…</div><small id="vPlanNote"></small></div>
+</div>
+<div class="plan" id="vText"></div>
+</section>
+
+<section id="live">
+<style>
+#live{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
+#live h2{font-size:22px;font-weight:800}
+#live label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+#live input,#live textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px;width:100%}
+#live textarea{font:400 13px var(--mono);min-height:84px;resize:vertical}
+#netList{display:flex;flex-direction:column;gap:6px}
+#netList button{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 12px;cursor:pointer;min-height:44px}
+#netList button[aria-selected="true"]{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+#netList small{display:block;color:var(--mute)}
+.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:14px}
+.steps li{max-width:70ch}
+.steps a{color:var(--acc);font-weight:600}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.btn{border:1px solid var(--acc);background:var(--acc);color:var(--acc-ink);padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:600;min-height:44px}
+.btn.alt{background:transparent;color:var(--acc)}
+.msg{margin:6px 0 0;font-size:14px}
+.msg.err{color:var(--bad)}.msg.good{color:var(--ok)}
+</style>
+<h2>Place, weather and soil</h2>
+<p class="hint">This page cannot call weather or soil services by itself. Each step below opens a public data page. Copy the text it shows and paste it back here.</p>
+<label>Find a trail network<input type="search" id="netSearch" placeholder="DuPont, Paris Mountain, Bent Creek" autocomplete="off"></label>
+<div id="netList" role="listbox" aria-label="Trail networks"></div>
+<div class="fields">
+ <label>Latitude<input type="number" id="lat" step="0.01"></label>
+ <label>Longitude<input type="number" id="lon" step="0.01"></label>
+ <label>Elevation (m)<input type="number" id="elev" step="10"></label>
+</div>
+<p class="hint" id="netNote"></p>
+<ol class="steps">
+ <li><b>Weather.</b> <a id="lnkOM" target="_blank" rel="noopener noreferrer" href="#">Open the Open-Meteo forecast data</a>, select all, copy, then paste here. For a page to read, see the <a id="lnkNWS" target="_blank" rel="noopener noreferrer" href="#">National Weather Service forecast</a>.
+  <textarea id="omPaste" aria-label="Pasted forecast data" placeholder="Paste forecast data here"></textarea>
+  <div class="btnrow"><button type="button" class="btn" id="omImport">Fill the day table</button></div><p class="msg" id="omMsg"></p></li>
+ <li><b>Soil.</b> <a id="lnkSG" target="_blank" rel="noopener noreferrer" href="#">Open the SoilGrids sand, silt and clay data</a>, copy, then paste here. For the official soil survey map, use <a href="https://websoilsurvey.nrcs.usda.gov/" target="_blank" rel="noopener noreferrer">Web Soil Survey</a>.
+  <textarea id="sgPaste" aria-label="Pasted soil data" placeholder="Paste soil data here"></textarea>
+  <div class="btnrow"><button type="button" class="btn alt" id="sgImport">Read soil texture</button></div><p class="msg" id="sgMsg"></p></li>
+ <li><b>Another place.</b> Find its coordinates on <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> (right-click the map, then copy the coordinates) and type them above.</li>
+</ol>
+</section>
+
+<section id="inputs">
+<style>
+#inputs{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:16px}
+#inputs h2,#chartsec h2,#calib h2,#evid h2,#method h2{font-size:22px;font-weight:800}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.presets button{border:1px solid var(--acc);background:transparent;color:var(--acc);padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:500;min-height:44px}
+.presets button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink)}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.fields label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+.fields select,.fields input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table.days{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+table.days th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;background:var(--bg);white-space:nowrap}
+table.days td{padding:4px 4px;border-top:1px solid var(--line)}
+table.days td.lab{font:500 13px var(--mono);white-space:nowrap;padding-left:8px}
+table.days input{width:100%;min-width:52px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 6px;font:400 14px var(--mono);color:var(--ink);min-height:38px}
+.hint{font-size:13px;color:var(--mute);margin:0}
+</style>
+<h2>Scenario</h2>
+<div class="presets" role="group" aria-label="Example scenarios" id="presets"></div>
+<div class="fields">
+ <label>Soil of the trail tread<select id="soil"></select></label>
+ <label>Surface<select id="surface"><option value="tread">Dirt tread</option><option value="slab">Bare rock slab (Big Rock type)</option></select></label>
+ <label>Tree cover<select id="canopy"></select></label>
+ <label>Slope direction<select id="aspect"></select></label>
+ <label>What is under the tread<select id="subsoil"></select></label>
+ <label>Soil wetness before the first rain<select id="antecedent"><option value="dry">Dry spell</option><option value="normal" selected>Typical for this climate</option><option value="wet">Already wet</option></select></label>
+ <label>First day<input type="date" id="startDate"></label>
+ <label>Which row is today (1 = first)<input type="number" id="nowDay" min="1" max="9" step="1"></label>
+ <label>Hour now (0 to 23)<input type="number" id="nowHour" min="0" max="23" step="1"></label>
+</div>
+<div class="tablewrap"><table class="days" id="dayTable"><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th>Rain in</th><th>Rain starts (h)</th><th>Rain lasts (h)</th><th>Cloud %</th><th>Humidity %</th><th>Wind mph</th></tr></thead><tbody></tbody></table></div>
+<p class="hint" id="presetNote"></p>
+</section>
+
+<section id="chartsec">
+<style>
+#chartsec{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.chartscroll{overflow-x:auto}
+#chart{min-width:760px;width:100%;height:auto;display:block}
+#chart text{font:400 11px var(--mono);fill:var(--mute)}
+#chart .axis{stroke:var(--line);stroke-width:1}
+#chart .rainbar{fill:var(--acc)}
+#chart .risk-line{fill:none;stroke:var(--ink);stroke-width:2}
+#chart .risk-area{fill:var(--ink);opacity:.08}
+#chart .temp{fill:none;stroke:var(--warn);stroke-width:1.75}
+#chart .frz{stroke:var(--frz);stroke-dasharray:4 3;stroke-width:1}
+#chart .now{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 3}
+#chart .winbar{fill:var(--acc)}
+#chart .okmark{stroke:var(--ok);stroke-width:2}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+</style>
+<h2>Hour by hour</h2>
+<div class="chartscroll"><svg id="chart" viewBox="0 0 1000 360" role="img" aria-label="Rain, damage risk and temperature by hour"></svg></div>
+<div class="legend" id="legend"></div>
+</section>
+
+<section id="calib">
+<style>
+#calib,#evid,#method{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px}
+table.cal{border-collapse:collapse;width:100%;font-size:14px;min-width:600px}
+table.cal th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;white-space:nowrap}
+table.cal td{padding:8px 6px;border-top:1px solid var(--line);vertical-align:top}
+table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
+.miss-ok{color:var(--ok)}.miss-warn{color:var(--warn)}.miss-bad{color:var(--bad)}
+.calnote{margin:0;max-width:70ch}
+</style>
+<h2>Where the model disagrees with the rules</h2>
+<p class="calnote">Each row asks the model for the hours from the end of the rain until the tread is low-risk, then sets that beside a published rule of thumb. I tuned three settings against these same rules, so agreement here is a fit, not an independent test.</p>
+<div class="tablewrap"><table class="cal" id="calTable"><thead><tr><th>Soil</th><th>Season</th><th>Rain in</th><th style="text-align:right">Rule h</th><th style="text-align:right">Model h</th><th style="text-align:right">Miss</th><th>Rule used</th></tr></thead><tbody></tbody></table></div>
+<p class="calnote" id="calSummary"></p>
+</section>
+
+<section id="evid">
+<style>
+.ev{display:grid;grid-template-columns:1fr;gap:10px}
+.ev article{border-top:1px solid var(--line);padding-top:10px}
+.ev h3{font:600 16px var(--body);margin-bottom:4px}
+.ev p{margin:0 0 4px;max-width:72ch}
+.conf-high{color:var(--ok)}.conf-med{color:var(--warn)}.conf-low{color:var(--bad)}
+</style>
+<h2>What the numbers rest on</h2>
+<div class="ev" id="evList"></div>
+</section>
+
+<section id="method">
+<style>
+#method p,#method li{max-width:72ch;margin:0}
+#method ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+</style>
+<h2>How it works</h2>
+<ul>
+<li>The tread is five soil layers, 25, 25, 50, 100 and 200 mm thick. Rain fills the top; water drains downward at a rate that falls steeply as the soil gets drier (Clapp–Hornberger, with Rawls texture values). Compacted tread conducts water at 25% of the undisturbed rate.</li>
+<li>Evaporation uses the FAO-56 Penman–Monteith equation with canopy shade, wind shelter and slope direction adjustments. The code reproduces the FAO worked example (3.88 mm per day) to within 0.01.</li>
+<li>Damage risk runs from 0 to 1 and rises as the top 5 cm and top 20 cm approach saturation. Below 0.25 the model calls the tread low risk when it stays there for three hours.</li>
+<li>Freezing: ground frozen at the surface and below is rideable and takes no damage. When the surface thaws over frozen ground the model sets risk to 1 and holds it elevated for 18 hours. These thaw rules are my own heuristic from trail-builder guidance, not a fitted result.</li>
+<li>Rock slab mode treats the surface as a 2 cm film that sheds water in about two hours. It estimates how long the rock stays wet. It does not model moss, lichen or algae slickness, which is the usual hazard on exposed granite, and I have no source that quantifies it.</li>
+<li>The December 5 preset uses the National Weather Service forecast issued at 5:09 AM that day. The page cannot fetch weather itself, so use the links in the Place, weather and soil box and paste the data back. I could not test the paste step against a live Open-Meteo response, because that service blocks my tools. It is built from their published format and tested on a sample I wrote.</li>
+</ul>
+</section>
+
+</div>
+<script>
+/* Trail wetness and damage-risk model (hourly water balance for the top of a trail tread).
+   Sources for parameters are listed in the app and in notes.md. Heuristic parts are marked HEURISTIC.
+   Units: mm, hours, deg C unless noted. */
+(function (root) {
+  'use strict';
+
+  var DEG = Math.PI / 180;
+
+  // ---- Soil presets -------------------------------------------------------------------------
+  // ks: saturated conductivity mm/h (Rawls texture means, PNNL table, cm/s x 36000)
+  // phi: porosity, thr: residual water content, n: exponent 2b+3 in K = Ks * Se^n (Illinois table: 1/(2b+3))
+  // rew/tew: FAO-56 evaporation parameters, mid-range of typical values (mm).
+  // sePL: relative saturation above which a plastic (clay/silt) soil turns to paste. HEURISTIC.
+  var SOILS = {
+    dupont:   { label: 'DuPont ridge and side slope, granitic sandy loam', tex: 'sandy loam', ks: 25.9, phi: 0.442, thr: 0.041, n: 12.5, rew: 8,  tew: 17.5, sePL: 1.0,  rock: 0.15 },
+    grus:     { label: 'Decomposed granite, loamy sand',                   tex: 'loamy sand', ks: 68.4, phi: 0.437, thr: 0.035, n: 11.8, rew: 6,  tew: 11.5, sePL: 1.0,  rock: 0.10 },
+    scl:      { label: 'Sandy clay loam (SoilGrids reading for DuPont)', tex: 'sandy clay loam', ks: 3.96, phi: 0.398, thr: 0.068, n: 17.2, rew: 9, tew: 19.5, sePL: 0.85, rock: 0.0 },
+    loam:     { label: 'Loam',                                             tex: 'loam',       ks: 13.3, phi: 0.466, thr: 0.027, n: 13.7, rew: 9,  tew: 19,   sePL: 0.9,  rock: 0.05 },
+    siltloam: { label: 'Silt loam',                                        tex: 'silt loam',  ks: 7.2,  phi: 0.463, thr: 0.015, n: 13.5, rew: 9.5,tew: 21.5, sePL: 0.8,  rock: 0.0 },
+    clayloam: { label: 'Clay loam, or clay-rich subsoil exposed',          tex: 'clay loam',  ks: 2.23, phi: 0.477, thr: 0.075, n: 20.0, rew: 9.5,tew: 22,   sePL: 0.78, rock: 0.0 },
+    clay:     { label: 'Heavy clay',                                       tex: 'clay',       ks: 0.68, phi: 0.475, thr: 0.09,  n: 25.6, rew: 10, tew: 25.5, sePL: 0.72, rock: 0.0 }
+  };
+
+  var CANOPY = {
+    open:     { label: 'Open or ridge, full sun',                  tau: 1.00, wind: 1.00, lw: 1.00, tauS: 4 },
+    hardwood: { label: 'Leaf-off hardwoods (winter)',             tau: 0.60, wind: 0.55, lw: 0.80, tauS: 5 },
+    mixed:    { label: 'Mixed pine and hardwood',                  tau: 0.40, wind: 0.45, lw: 0.65, tauS: 6 },
+    dense:    { label: 'Dense evergreen, laurel, hemlock',         tau: 0.20, wind: 0.30, lw: 0.50, tauS: 8 }
+  };
+
+  var ASPECT = {
+    south: { label: 'South-facing',       az: 180 },
+    flat:  { label: 'Flat or ridge top',  az: null },
+    ew:    { label: 'East or west-facing', az: 90 },
+    north: { label: 'North-facing',       az: 0 }
+  };
+
+  var SUBSOIL = {
+    free: { label: 'Free-draining', f: 1.0 },
+    clay: { label: 'Clay layer or shallow bedrock below', f: 0.25 }
+  };
+
+  var ANTECEDENT = { dry: 0.65, normal: 0.92, wet: 1.02 };   // multiples of field-capacity saturation (wet climate: soil sits near field capacity)
+
+  // ---- Reference evapotranspiration, FAO-56 Penman-Monteith, daily ---------------------------
+  function esat(T) { return 0.6108 * Math.exp(17.27 * T / (T + 237.3)); }
+  function slopeVP(T) { return 4098 * esat(T) / Math.pow(T + 237.3, 2); }
+
+  function solarGeometry(latDeg, doy) {
+    var phi = latDeg * DEG;
+    var dr = 1 + 0.033 * Math.cos(2 * Math.PI * doy / 365);
+    var dec = 0.409 * Math.sin(2 * Math.PI * doy / 365 - 1.39);
+    var ws = Math.acos(Math.max(-1, Math.min(1, -Math.tan(phi) * Math.tan(dec))));
+    var Ra = (24 * 60 / Math.PI) * 0.0820 * dr *
+      (ws * Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.sin(ws));
+    return { Ra: Ra, N: 24 / Math.PI * ws, dec: dec, phi: phi };
+  }
+
+  // inp: Tmax, Tmin, RHmean(%), u2 (m/s at 2 m), nN (sunshine fraction), lat, doy, z (m), tau (canopy), aspFac, lwFac
+  function et0daily(inp) {
+    var g = solarGeometry(inp.lat, inp.doy);
+    var P = 101.3 * Math.pow((293 - 0.0065 * inp.z) / 293, 5.26);
+    var gam = 0.000665 * P;
+    var Tm = (inp.Tmax + inp.Tmin) / 2;
+    var D = slopeVP(Tm);
+    var es = (esat(inp.Tmax) + esat(inp.Tmin)) / 2;
+    var ea = inp.ea != null ? inp.ea : es * inp.RHmean / 100;
+    var Rs = (0.25 + 0.50 * inp.nN) * g.Ra;
+    var Rso = (0.75 + 2e-5 * inp.z) * g.Ra;
+    var tau = inp.tau == null ? 1 : inp.tau;
+    var asp = inp.aspFac == null ? 1 : inp.aspFac;
+    var lw = inp.lwFac == null ? 1 : inp.lwFac;
+    var Rns = 0.77 * Rs * tau * asp;
+    var sig = 4.903e-9;
+    var ratio = Math.min(1, Rso > 0 ? Rs / Rso : 0);
+    var Rnl = lw * sig * ((Math.pow(inp.Tmax + 273.16, 4) + Math.pow(inp.Tmin + 273.16, 4)) / 2) *
+      (0.34 - 0.14 * Math.sqrt(Math.max(ea, 0))) * (1.35 * ratio - 0.35);
+    var Rn = Rns - Rnl;
+    var u2 = inp.u2 * (inp.windFac == null ? 1 : inp.windFac);
+    var num = 0.408 * D * Rn + gam * (900 / (Tm + 273)) * u2 * (es - ea);
+    var den = D + gam * (1 + 0.34 * u2);
+    var et = num / den;
+    return { et0: Math.max(0, et), Rs: Rs, Rn: Rn, N: g.N, dec: g.dec, phi: g.phi, Ra: g.Ra };
+  }
+
+  // Slope and aspect adjustment of direct-beam radiation at solar noon. Slope fixed by caller (deg).
+  function aspectFactor(latDeg, doy, aspectKey, slopeDeg, cloud) {
+    var a = ASPECT[aspectKey];
+    if (!a || a.az == null) return 1;
+    var g = solarGeometry(latDeg, doy);
+    var h = Math.PI / 2 - Math.abs(g.phi - g.dec); // noon elevation
+    var s = slopeDeg * DEG;
+    var alpha = a.az * DEG;
+    var sinh = Math.sin(h);
+    var cosi = sinh * Math.cos(s) - Math.cos(h) * Math.sin(s) * Math.cos(alpha);
+    var ratio = Math.max(0, cosi) / Math.max(0.05, sinh);
+    var fb = 0.7 * (1 - cloud);
+    return Math.max(0.2, 1 + fb * (ratio - 1));
+  }
+
+  // ---- Soil derived quantities ---------------------------------------------------------------
+  function soilDerived(sp, opts) {
+    var rock = opts && opts.rock != null ? opts.rock : sp.rock;
+    var phi = sp.phi * (1 - rock);
+    var thr = sp.thr * (1 - rock);
+    var Kfc = (opts && opts.kfc != null) ? opts.kfc : CAL.kfc; // mm/h, conductivity at which drainage is treated as finished
+    var seFC = Math.pow(Math.min(1, Kfc / sp.ks), 1 / sp.n);
+    return { phi: phi, thr: thr, dth: phi - thr, seFC: seFC, rock: rock };
+  }
+
+  // thresholds on relative saturation of the tread layer
+  var CAL = { okOffset: 0.03, badFrac: 0.55, kfc: 0.0005, treadK: 0.25, wSkin: 0.8 }; // calibrated in tune.js, see notes
+  function thresholds(sp, der) {
+    var seOk = Math.min(der.seFC + CAL.okOffset, sp.sePL);
+    seOk = Math.max(seOk, 0.3);
+    var seBad = seOk + CAL.badFrac * (1 - seOk);
+    return { seOk: seOk, seBad: seBad };
+  }
+
+  // ---- Temperature helper --------------------------------------------------------------------
+  function makeTemp(days) {
+    var ext = [];
+    for (var d = 0; d < days.length; d++) {
+      ext.push({ t: d * 24 + 6, T: days[d].Tmin });
+      ext.push({ t: d * 24 + 15, T: days[d].Tmax });
+    }
+    return function (t) {
+      if (t <= ext[0].t) return ext[0].T;
+      if (t >= ext[ext.length - 1].t) return ext[ext.length - 1].T;
+      for (var i = 0; i < ext.length - 1; i++) {
+        if (t >= ext[i].t && t <= ext[i + 1].t) {
+          var f = (t - ext[i].t) / (ext[i + 1].t - ext[i].t);
+          var w = (1 - Math.cos(Math.PI * f)) / 2;
+          return ext[i].T + (ext[i + 1].T - ext[i].T) * w;
+        }
+      }
+      return ext[0].T;
+    };
+  }
+
+  // ---- Simulation ---------------------------------------------------------------------------
+  // cfg.days: [{doy, Tmax, Tmin, RH, cloud (0..1), wind (m/s at 2 m, open), rainMm, rainStart (h 0..23), rainHrs}]
+  function simulate(cfg) {
+    var sp = SOILS[cfg.soil] || SOILS.dupont;
+    var can = CANOPY[cfg.canopy] || CANOPY.hardwood;
+    var sub = SUBSOIL[cfg.subsoil] || SUBSOIL.free;
+    var der = soilDerived(sp, { rock: cfg.rock, kfc: cfg.kfc });
+    var th = thresholds(sp, der);
+    var lat = cfg.lat == null ? 35.19 : cfg.lat;
+    var z = cfg.z == null ? 800 : cfg.z;
+    var kscale = cfg.kscale == null ? 1 : cfg.kscale;
+    var etscale = cfg.etscale == null ? 1 : cfg.etscale;
+    var treadK = cfg.treadK == null ? CAL.treadK : cfg.treadK; // compacted tread conducts less (MN stormwater table)
+    var slab = !!cfg.slab;
+    var wSkin = cfg.wSkin == null ? CAL.wSkin : cfg.wSkin;
+
+    var DZ = slab ? [20] : [25, 25, 50, 100, 200];   // layer thickness, mm (top 3 cm is the tire shear zone)
+    var NL = DZ.length;
+    var Wsat = [], Wr = [], Wfc = [];
+    for (var L = 0; L < NL; L++) {
+      Wsat.push(der.phi * DZ[L]); Wr.push(der.thr * DZ[L]);
+      Wfc.push(der.thr * DZ[L] + der.seFC * (der.phi - der.thr) * DZ[L]);
+    }
+    var antecM = cfg.antecedent == null ? ANTECEDENT.normal : (typeof cfg.antecedent === 'string' ? ANTECEDENT[cfg.antecedent] : cfg.antecedent);
+    var W = [];
+    for (L = 0; L < NL; L++) W.push(Wr[L] + Math.min(1, antecM * der.seFC) * (Wsat[L] - Wr[L]));
+    function seOf(L) { return Math.max(0, Math.min(1, (W[L] - Wr[L]) / (Wsat[L] - Wr[L]))); }
+
+    var nH = cfg.days.length * 24;
+    var T = makeTemp(cfg.days);
+    var rain = new Array(nH).fill(0);
+    var etH = new Array(nH).fill(0);
+    var daily = [];
+    for (var d = 0; d < cfg.days.length; d++) {
+      var day = cfg.days[d];
+      var hrs = Math.max(1, Math.round(day.rainHrs || 1));
+      var st = day.rainStart == null ? 0 : day.rainStart;
+      for (var k = 0; k < hrs; k++) {
+        var idx = d * 24 + st + k;
+        if (idx >= 0 && idx < nH) rain[idx] += (day.rainMm || 0) / hrs;
+      }
+      var aspF = aspectFactor(lat, day.doy, cfg.aspect, cfg.slope == null ? 12 : cfg.slope, day.cloud);
+      var nN = Math.max(0.05, Math.min(1, 1 - 0.9 * day.cloud));
+      var r = et0daily({
+        Tmax: day.Tmax, Tmin: day.Tmin, RHmean: day.RH, u2: day.wind, nN: nN, lat: lat, doy: day.doy, z: z,
+        tau: can.tau, aspFac: aspF, lwFac: can.lw, windFac: can.wind
+      });
+      var et0 = r.et0 * etscale;
+      daily.push({ et0: et0, N: r.N });
+      var N = r.N, sr = 12.5 - N / 2, ss = 12.5 + N / 2;
+      var w = new Array(24).fill(0), tot = 0;
+      for (var h = 0; h < 24; h++) {
+        var hm = h + 0.5;
+        if (hm > sr && hm < ss) { w[h] = Math.sin(Math.PI * (hm - sr) / N); tot += w[h]; }
+      }
+      var nightShare = 0.10;
+      for (var h2 = 0; h2 < 24; h2++) {
+        var inDay = w[h2] > 0;
+        var share = inDay ? (1 - nightShare) * w[h2] / (tot || 1) : nightShare / Math.max(1, 24 - (N | 0));
+        etH[d * 24 + h2] = et0 * share;
+      }
+    }
+
+    var Ts = T(0), Tb = T(0);
+    var snow = 0;
+    var prevFrozenSurf = false;
+    var thawHoldUntil = -1;
+    var seriesSe = [], seriesR = [], seriesW1 = [], seriesRun = [], seriesState = [], seriesTemp = [], seriesTs = [], seriesTb = [], seriesRain = [], seriesE = [], seriesDeep = [];
+    var cycles = [];
+    var nExp = sp.n;
+    var fbot = cfg.subsoil === 'clay' ? 0.15 : sub.f;
+    var steps = 12, dt = 1 / steps;
+
+    for (var i = 0; i < nH; i++) {
+      var Ta = T(i + 0.5);
+      Ts += (Ta - Ts) * (1 - Math.exp(-1 / can.tauS));
+      Tb += (Ta - Tb) * (1 - Math.exp(-1 / 40));
+      var frozenSurf = Ts < -1.0;
+      var frozenSub = Tb < -0.5;
+
+      var pr = rain[i];
+      var inflow = 0;
+      if (pr > 0) { if (Ta < 0.5) snow += pr; else inflow += pr; }
+      if (snow > 0 && Ta > 0.5) { var melt = Math.min(snow, 0.15 * Ta); snow -= melt; inflow += melt; }
+
+      var runoff = 0;
+      if (frozenSurf) { runoff += inflow; inflow = 0; }
+
+      if (prevFrozenSurf && !frozenSurf && frozenSub) {   // HEURISTIC: ice-lens meltwater on thaw over frozen base
+        W[0] += 0.15 * Math.max(0, Wsat[0] - W[0]);
+        cycles.push(i);
+      }
+      prevFrozenSurf = frozenSurf;
+
+      for (var s = 0; s < steps; s++) {
+        W[0] += inflow * dt;
+        if (W[0] > Wsat[0]) { runoff += (W[0] - Wsat[0]); W[0] = Wsat[0]; }
+        if (slab) {
+          var qs = Math.max(0, W[0] - Wfc[0]) / 2;
+          W[0] -= qs * dt;
+        } else if (!frozenSub) {
+          var pot = [];
+          for (var a = 0; a < NL; a++) {
+            var kk = sp.ks * kscale * Math.pow(seOf(a), nExp);
+            if (a < 2) kk *= treadK;
+            if (a === NL - 1) kk *= fbot;
+            pot.push(kk);
+          }
+          var q = new Array(NL);
+          q[NL - 1] = Math.min(pot[NL - 1], Math.max(0, (W[NL - 1] - Wr[NL - 1]) / dt));
+          for (var b = NL - 2; b >= 0; b--) {
+            var room = Math.max(0, (Wsat[b + 1] - W[b + 1]) / dt);
+            q[b] = Math.min(pot[b], Math.max(0, (W[b] - Wr[b]) / dt), room + q[b + 1]);
+          }
+          for (var c = 0; c < NL; c++) {
+            var qin = c === 0 ? 0 : q[c - 1];
+            W[c] += (qin - q[c]) * dt;
+            if (W[c] > Wsat[c]) W[c] = Wsat[c];
+            if (W[c] < Wr[c]) W[c] = Wr[c];
+          }
+        }
+      }
+
+      var E = 0;
+      if (!frozenSurf && pr < 0.3 && snow <= 0.01) {
+        var De = 0, nev = Math.min(NL, 3);
+        for (var e1 = 0; e1 < nev; e1++) De += Math.max(0, Wfc[e1] - W[e1]);
+        var kr = De <= sp.rew ? 1 : (De >= sp.tew ? 0 : (sp.tew - De) / (sp.tew - sp.rew));
+        var dem = etH[i] * 1.1 * kr;
+        var wts = [0.6, 0.4, 0, 0, 0];
+        for (var e2 = 0; e2 < nev; e2++) {
+          var want = dem * (wts[e2] || 0);
+          var take = Math.min(want, Math.max(0, W[e2] - Wr[e2]));
+          W[e2] -= take; E += take;
+        }
+      }
+
+      var mid = 0, midSat = 0, nm = Math.min(NL, 4);
+      for (var q4 = 0; q4 < nm; q4++) { mid += W[q4] - Wr[q4]; midSat += Wsat[q4] - Wr[q4]; }
+      var seTop = (W[0] + W[Math.min(1, NL - 1)] - Wr[0] - Wr[Math.min(1, NL - 1)]) / (Wsat[0] + Wsat[Math.min(1, NL - 1)] - Wr[0] - Wr[Math.min(1, NL - 1)]);
+      var seSkin = wSkin * seTop + (1 - wSkin) * (mid / midSat);   // HEURISTIC blend of tire skin and top ~20 cm
+      var Rm = Math.max(0, Math.min(1, (seSkin - th.seOk) / (th.seBad - th.seOk)));
+      var state = 'ok';
+      if (frozenSurf && frozenSub) state = 'frozen';
+      else if (frozenSub && !frozenSurf) state = 'thawing';
+      var R = Rm;
+      if (state === 'thawing') { R = 1; thawHoldUntil = i + 18; }
+      else if (state === 'ok' && i < thawHoldUntil) R = Math.max(R, 0.6);
+      if (pr >= 0.5 || runoff > 0.5) R = 1;
+      if (state === 'frozen') R = 0;
+
+      seriesSe.push(seSkin); seriesR.push(R); seriesW1.push(W[0]); seriesRun.push(runoff); seriesState.push(state);
+      seriesTemp.push(Ta); seriesTs.push(Ts); seriesTb.push(Tb); seriesRain.push(pr); seriesE.push(E);
+      var wd = 0, wdSat = 0; for (var m = 0; m < NL; m++) { wd += W[m] - Wr[m]; wdSat += Wsat[m] - Wr[m]; }
+      seriesDeep.push(wd / wdSat);
+    }
+
+    return {
+      Se: seriesSe, R: seriesR, W1: seriesW1, runoff: seriesRun, state: seriesState, temp: seriesTemp,
+      Ts: seriesTs, Tb: seriesTb, rain: seriesRain, E: seriesE, daily: daily, deep: seriesDeep,
+      th: th, der: der, sp: sp, seFC: der.seFC, nH: nH, cycles: cycles
+    };
+  }
+
+  // first hour >= from where R stays below lim for hold hours
+  function firstOk(sim, from, lim, hold) {
+    lim = lim == null ? 0.25 : lim; hold = hold || 3;
+    for (var i = from; i < sim.nH; i++) {
+      var ok = true;
+      for (var k = 0; k < hold && i + k < sim.nH; k++) { if (sim.R[i + k] > lim) { ok = false; break; } }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  root.TrailModel = {
+    SOILS: SOILS, CANOPY: CANOPY, ASPECT: ASPECT, SUBSOIL: SUBSOIL, ANTECEDENT: ANTECEDENT, CAL: CAL,
+    et0daily: et0daily, aspectFactor: aspectFactor, simulate: simulate, firstOk: firstOk,
+    thresholds: thresholds, soilDerived: soilDerived, solarGeometry: solarGeometry, esat: esat
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailModel;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+/* Pure logic for the page: units, scenario building, event grouping, rule-of-thumb windows, verdict text. */
+(function (root) {
+  'use strict';
+  var M = root.TrailModel;
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var F2C = function (f) { return (f - 32) / 1.8; };
+  var C2F = function (c) { return c * 1.8 + 32; };
+  var IN = 25.4;
+  var MPH_TO_U2 = 0.44704 * 0.748; // 10 m wind in mph to 2 m wind in m/s (FAO-56 eq. 47)
+
+  function dayInfo(startDate, add) {
+    var d = new Date(startDate + 'T12:00:00Z');
+    d = new Date(d.getTime() + add * 864e5);
+    var jan0 = Date.UTC(d.getUTCFullYear(), 0, 0);
+    return { doy: Math.floor((d.getTime() - jan0) / 864e5), label: DOW[d.getUTCDay()] + ' ' + (d.getUTCMonth() + 1) + '/' + d.getUTCDate(), dow: DOW[d.getUTCDay()] };
+  }
+
+  function buildCfg(st) {
+    var days = st.days.map(function (r, i) {
+      var di = dayInfo(st.startDate, i);
+      return { doy: di.doy, label: di.label, Tmax: F2C(r.tmax), Tmin: F2C(r.tmin), RH: r.rhum, cloud: r.cloud / 100,
+        wind: r.wind * MPH_TO_U2, rainMm: r.rain * IN, rainStart: r.rs, rainHrs: r.rh };
+    });
+    return { soil: st.soil, canopy: st.canopy, aspect: st.aspect, subsoil: st.subsoil, slab: st.surface === 'slab',
+      antecedent: st.antecedent, lat: st.lat != null ? st.lat : 35.2, z: st.z != null ? st.z : 700, slope: 12, days: days };
+  }
+
+  function hourLabel(cfg, h) {
+    var d = Math.floor(h / 24), hh = h % 24;
+    var ap = hh >= 12 ? 'PM' : 'AM', h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return cfg.days[Math.min(d, cfg.days.length - 1)].label + ' ' + h12 + ' ' + ap;
+  }
+
+  // Rain events: contiguous rain, merged when separated by less than mergeGap hours.
+  function events(sim, mergeGap) {
+    mergeGap = mergeGap == null ? 36 : mergeGap;
+    var ev = [], cur = null;
+    for (var i = 0; i < sim.nH; i++) {
+      if (sim.rain[i] >= 0.05) {
+        if (cur && i - cur.end <= mergeGap) { cur.end = i + 1; cur.mm += sim.rain[i]; }
+        else { cur = { start: i, end: i + 1, mm: sim.rain[i] }; ev.push(cur); }
+      }
+    }
+    return ev;
+  }
+
+  // Published rules of thumb, hours per inch of rain. Sources and confidence are listed on the page.
+  function ruleRate(soilKey) {
+    var fine = soilKey === 'clay' || soilKey === 'clayloam' || soilKey === 'siltloam';
+    return fine ? { lo: 48, hi: 96, note: 'finer soil: 48 to 96 h per inch' } : { lo: 24, hi: 48, note: 'sandy or granitic soil: 24 to 48 h per inch' };
+  }
+
+  function ruleWindow(ev, soilKey) {
+    var r = ruleRate(soilKey), inch = ev.mm / IN;
+    return { lo: ev.end + r.lo * inch, hi: ev.end + r.hi * inch, inches: inch, note: r.note };
+  }
+
+  function riskWord(R) { return R < 0.25 ? 'low' : (R < 0.6 ? 'moderate' : 'high'); }
+
+  // st, cfg, sim -> verdict object
+  function verdict(st, cfg, sim) {
+    var now = Math.min(sim.nH - 1, Math.max(0, (st.nowDay || 0) * 24 + st.nowHour));
+    var Rnow = sim.R[now], stateNow = sim.state[now];
+    var ok = M.firstOk(sim, now, 0.25, 3);
+    var ev = events(sim, 36).filter(function (e) { return e.mm >= 0.25 * IN; });
+    var evNow = ev.filter(function (e) { return e.end >= now - 72; });
+    var last = evNow.length ? evNow[evNow.length - 1] : null;
+    var rw = (last && st.surface !== 'slab') ? ruleWindow(last, st.soil) : null;
+    var out = { now: now, Rnow: Rnow, stateNow: stateNow, okHour: ok, okLabel: ok < 0 ? null : hourLabel(cfg, ok), rule: rw,
+      ruleLoLabel: rw ? hourLabel(cfg, Math.min(sim.nH - 1, Math.round(rw.lo))) : null,
+      ruleHiLabel: rw ? hourLabel(cfg, Math.min(sim.nH - 1, Math.round(rw.hi))) : null,
+      ruleLoBeyond: rw ? rw.lo >= sim.nH : false, ruleHiBeyond: rw ? rw.hi >= sim.nH : false, event: last };
+    var head, level;
+    if (stateNow === 'frozen') { head = 'Ground is frozen'; level = 'frozen'; }
+    else if (stateNow === 'thawing') { head = 'Thawing over frozen ground. Stay off.'; level = 'bad'; }
+    else if (Rnow < 0.25) { head = 'Low damage risk now'; level = 'ok'; }
+    else if (Rnow < 0.6) { head = 'Moderate risk now. Wait.'; level = 'warn'; }
+    else { head = 'High damage risk now. Wait.'; level = 'bad'; }
+    out.head = head; out.level = level;
+    // agreement between model and rules
+    var agree = 'none';
+    if (ok >= 0 && rw) {
+      if (ok < rw.lo - 6) agree = 'model-early';
+      else if (ok > rw.hi + 6) agree = 'model-late';
+      else agree = 'inside';
+    }
+    out.agree = agree;
+    // practical plan: later of model time and rule low end, unless beyond horizon
+    var plan = null;
+    if (ok >= 0 && rw) plan = Math.max(ok, Math.round(rw.lo));
+    else if (ok >= 0) plan = ok;
+    else if (rw) plan = Math.round(rw.lo);
+    out.planHour = plan;
+    out.planLabel = plan == null ? null : (plan >= sim.nH ? null : hourLabel(cfg, plan));
+    var later = events(sim, 6).filter(function (e) { return e.mm >= 0.1 * IN && (plan == null ? e.start > now : e.start >= plan - 12); });
+    out.laterRain = later.length ? later[0] : null;
+    return out;
+  }
+
+  // ---- calibration scenarios (same set used while tuning) ----
+  var WX = {
+    SUMMER: { Tmax: 28, Tmin: 17, RH: 70, cloud: 0.4, wind: 1.5, doy: 190, canopy: 'mixed' },
+    WINTER: { Tmax: 9, Tmin: 2, RH: 70, cloud: 0.5, wind: 1.8, doy: 340, canopy: 'hardwood' }
+  };
+  var TARGETS = [
+    ['dupont', 'SUMMER', 0.5, 24, 'Sandy soil dries in about a day after 0.5 in'],
+    ['grus', 'SUMMER', 0.5, 24, 'Sandy soil dries in about a day after 0.5 in'],
+    ['dupont', 'SUMMER', 1.0, 36, 'A day to two days per inch (midpoint)'],
+    ['dupont', 'WINTER', 1.0, 48, 'About 48 h per inch in winter'],
+    ['dupont', 'WINTER', 0.5, 36, 'Between the summer 24 h and winter 48 h rules'],
+    ['loam', 'SUMMER', 0.5, 36, 'Between sand and clay'],
+    ['clayloam', 'SUMMER', 0.5, 48, 'Clay: 2 to 3 days for 0.5 in (low end)'],
+    ['clay', 'SUMMER', 0.5, 60, 'Clay: 2 to 3 days for 0.5 in'],
+    ['dupont', 'SUMMER', 3.0, 72, 'Heavy rain: several days']
+  ];
+  function calibrationRows() {
+    return TARGETS.map(function (t) {
+      var w = WX[t[1]], days = [];
+      for (var d = 0; d < 14; d++) days.push({ doy: (w.doy + d) % 365, Tmax: w.Tmax, Tmin: w.Tmin, RH: w.RH, cloud: w.cloud, wind: w.wind, rainMm: 0, rainStart: 0, rainHrs: 1 });
+      days[1].rainMm = t[2] * IN; days[1].rainStart = 4; days[1].rainHrs = 8;
+      var sim = M.simulate({ soil: t[0], canopy: w.canopy, aspect: 'flat', antecedent: 'normal', subsoil: 'free', lat: 35.19, z: 700, days: days });
+      var end = 36, ok = M.firstOk(sim, end, 0.25, 3);
+      return { soil: t[0], season: t[1], rain: t[2], rule: t[3], model: ok < 0 ? null : ok - end, why: t[4] };
+    });
+  }
+
+
+  // ---- places (coordinates approximate; forecast grids are several km wide) ----
+  var NETWORKS = [
+    { id: 'dupont', name: 'DuPont State Recreational Forest', area: 'Cedar Mountain, Brevard NC', lat: 35.2, lon: -82.6, z: 700, soil: 'dupont', canopy: 'mixed', soilSrc: 'Sandy loam from granite (soil survey series Evard, Edneyville, Ashe).' },
+    { id: 'bentcreek', name: 'Bent Creek Experimental Forest', area: 'Asheville NC', lat: 35.5, lon: -82.62, z: 700, soil: 'loam', canopy: 'mixed', soilSrc: 'Assumed loam. Not looked up.' },
+    { id: 'pisgah', name: 'Pisgah Ranger District (Black Mountain, Bennett Gap)', area: 'Pisgah Forest NC', lat: 35.33, lon: -82.78, z: 950, soil: 'loam', canopy: 'hardwood', soilSrc: 'Assumed loam. Not looked up.' },
+    { id: 'paris', name: 'Paris Mountain State Park', area: 'Greenville SC', lat: 34.99, lon: -82.41, z: 320, soil: 'clayloam', canopy: 'mixed', soilSrc: 'Assumed Piedmont red clay loam. Not looked up.' },
+    { id: 'croft', name: 'Croft State Park', area: 'Spartanburg SC', lat: 34.85, lon: -81.87, z: 233, soil: 'clayloam', canopy: 'mixed', soilSrc: 'Assumed Piedmont red clay loam. Not looked up.' }
+  ];
+  function searchNetworks(q) {
+    q = (q || '').toLowerCase().trim();
+    if (!q) return NETWORKS.slice();
+    var words = q.split(/\s+/);
+    return NETWORKS.filter(function (n) { var hay = (n.name + ' ' + n.area).toLowerCase(); return words.every(function (w) { return hay.indexOf(w) >= 0; }); });
+  }
+
+  // ---- soil texture from sand and clay percent (USDA triangle) ----
+  function textureClass(sand, clay) {
+    var silt = 100 - sand - clay;
+    if (silt + 1.5 * clay < 15) return 'sand';
+    if (silt + 1.5 * clay >= 15 && silt + 2 * clay < 30) return 'loamy sand';
+    if ((clay >= 7 && clay < 20 && sand > 52 && silt + 2 * clay >= 30) || (clay < 7 && silt < 50 && silt + 2 * clay >= 30)) return 'sandy loam';
+    if (clay >= 7 && clay < 27 && silt >= 28 && silt < 50 && sand <= 52) return 'loam';
+    if ((silt >= 50 && clay >= 12 && clay < 27) || (silt >= 50 && silt < 80 && clay < 12)) return 'silt loam';
+    if (silt >= 80 && clay < 12) return 'silt';
+    if (clay >= 20 && clay < 35 && silt < 28 && sand > 45) return 'sandy clay loam';
+    if (clay >= 27 && clay < 40 && sand > 20 && sand <= 45) return 'clay loam';
+    if (clay >= 27 && clay < 40 && sand <= 20) return 'silty clay loam';
+    if (clay >= 35 && sand > 45) return 'sandy clay';
+    if (clay >= 40 && silt >= 40) return 'silty clay';
+    if (clay >= 40) return 'clay';
+    return 'loam';
+  }
+  var TEX_PRESET = { 'sand': 'grus', 'loamy sand': 'grus', 'sandy loam': 'dupont', 'loam': 'loam', 'silt loam': 'siltloam', 'silt': 'siltloam',
+    'sandy clay loam': 'scl', 'clay loam': 'clayloam', 'silty clay loam': 'clayloam', 'sandy clay': 'clay', 'silty clay': 'clay', 'clay': 'clay' };
+
+  // SoilGrids point query text -> {sand, silt, clay, depth}
+  function parseSoilGrids(text) {
+    var o = JSON.parse(text), out = { sand: null, silt: null, clay: null, depth: null };
+    var layers = (o.properties && o.properties.layers) || [];
+    layers.forEach(function (ly) {
+      if (!(ly.name in out) || !ly.depths || !ly.depths.length) return;
+      var f = (ly.unit_measure && ly.unit_measure.d_factor) || 10, d = ly.depths[0];
+      var v = d.values && d.values.mean;
+      if (v == null) return;
+      out[ly.name] = v / f; out.depth = d.label || null;
+    });
+    if (out.sand == null || out.clay == null) throw new Error('The text has no sand and clay values. Open the soil link again and copy all of it.');
+    if (out.silt == null) out.silt = 100 - out.sand - out.clay;
+    out.tex = textureClass(out.sand, out.clay);
+    out.preset = TEX_PRESET[out.tex];
+    return out;
+  }
+
+  // Open-Meteo daily forecast text -> state patch. Converts units; fills missing humidity, cloud and wind with defaults.
+  function parseOpenMeteo(text, todayStr, nowHr) {
+    var o = JSON.parse(text);
+    if (o.error) throw new Error(o.reason || 'The weather service returned an error.');
+    var d = o.daily, u = o.daily_units || {};
+    if (!d || !d.time || !d.temperature_2m_max || !d.temperature_2m_min || !d.precipitation_sum) throw new Error('The text is missing daily highs, lows or rain. Use the link on this page and copy all of it.');
+    var tF = /C/.test(u.temperature_2m_max || '') ? function (c) { return c * 1.8 + 32; } : function (x) { return x; };
+    var rIn = /mm/.test(u.precipitation_sum || '') ? function (x) { return x / 25.4; } : function (x) { return x; };
+    var wu = u.wind_speed_10m_mean || '';
+    var wMph = /km/.test(wu) ? function (x) { return x * 0.621371; } : (/m\/s/.test(wu) ? function (x) { return x * 2.23694; } : function (x) { return x; });
+    var todayIdx = d.time.indexOf(todayStr); if (todayIdx < 0) todayIdx = Math.min(2, d.time.length - 1);
+    var start = Math.max(0, todayIdx - 1), end = Math.min(d.time.length, start + 9), days = [];
+    for (var i = start; i < end; i++) {
+      var rain = d.precipitation_sum[i] == null ? 0 : rIn(d.precipitation_sum[i]);
+      var hrs = d.precipitation_hours && d.precipitation_hours[i] != null ? d.precipitation_hours[i] : Math.round(rain / 0.04);
+      hrs = Math.max(1, Math.min(24, Math.round(hrs || 1)));
+      var rs = Math.max(0, Math.min(23, Math.round(12 - hrs / 2)));
+      var g = function (k, def) { return d[k] && d[k][i] != null ? d[k][i] : def; };
+      days.push({ tmax: Math.round(tF(d.temperature_2m_max[i])), tmin: Math.round(tF(d.temperature_2m_min[i])), rain: Math.round(rain * 100) / 100,
+        rs: rain > 0.005 ? rs : 0, rh: rain > 0.005 ? hrs : 1, cloud: Math.round(g('cloud_cover_mean', 50)), rhum: Math.round(g('relative_humidity_2m_mean', 70)),
+        wind: Math.round(wMph(g('wind_speed_10m_mean', 6)) * 10) / 10 });
+    }
+    return { startDate: d.time[start], days: days, nowDay: todayIdx - start, nowHour: nowHr,
+      defaults: ['cloud_cover_mean', 'relative_humidity_2m_mean', 'wind_speed_10m_mean', 'precipitation_hours'].filter(function (k) { return !d[k]; }) };
+  }
+
+  function openMeteoUrl(lat, lon) {
+    return 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon +
+      '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_hours,relative_humidity_2m_mean,cloud_cover_mean,wind_speed_10m_mean' +
+      '&past_days=2&forecast_days=8&temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph&timezone=auto';
+  }
+  function soilGridsUrl(lat, lon) {
+    return 'https://rest.isric.org/soilgrids/v2.0/properties/query?lon=' + lon + '&lat=' + lat + '&property=sand&property=silt&property=clay&depth=0-5cm&value=mean';
+  }
+  function nwsUrl(lat, lon) { return 'https://forecast.weather.gov/MapClick.php?lat=' + lat + '&lon=' + lon; }
+
+  root.TrailApp = { dayInfo: dayInfo, buildCfg: buildCfg, hourLabel: hourLabel, events: events, ruleWindow: ruleWindow, ruleRate: ruleRate,
+    verdict: verdict, riskWord: riskWord, calibrationRows: calibrationRows, NETWORKS: NETWORKS, searchNetworks: searchNetworks, textureClass: textureClass, parseSoilGrids: parseSoilGrids, parseOpenMeteo: parseOpenMeteo, openMeteoUrl: openMeteoUrl, soilGridsUrl: soilGridsUrl, nwsUrl: nwsUrl, F2C: F2C, C2F: C2F, IN: IN };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailApp;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function(){
+'use strict';
+var M = window.TrailModel, A = window.TrailApp;
+var $ = function(id){return document.getElementById(id);};
+function row(tmax,tmin,rain,rs,rh,cloud,rhum,wind){return {tmax:tmax,tmin:tmin,rain:rain,rs:rs,rh:rh,cloud:cloud,rhum:rhum,wind:wind};}
+function dry(tmax,tmin,cloud,rhum,wind){return row(tmax,tmin,0,0,1,cloud,rhum,wind);}
+
+var PRESETS = [
+ {id:'dec5', name:'Dec 5 forecast', date:'2026-12-05', now:8, soil:'dupont', canopy:'mixed', surface:'tread',
+  note:'National Weather Service forecast for 2 miles northeast of DuPont Forest, issued 5:09 AM Dec 5. Highs and lows are theirs. Sunday rain is the midpoint of their ranges (0.25 to 0.5 in by day, 0.75 to 1 in at night). Wednesday and Thursday show 30 to 50% chances with no amounts, so I treated them as dry. The 1.2 in ending 6 AM Saturday is your premise, not a measurement. Saturday morning low, Saturday cloud, humidity and wind, and the last day are my assumptions.',
+  days:[row(71,45,1.2,0,6,40,75,4), row(64,50,1.25,6,24,95,92,4), row(64,55,0,0,1,60,80,5), row(54,37,0,0,1,30,60,4), row(51,36,0,0,1,70,80,4), row(51,36,0,0,1,60,75,4), row(50,28,0,0,1,40,65,5), row(48,28,0,0,1,40,65,5)]},
+ {id:'summer', name:'1.2 in, summer storm', date:'2027-07-10', now:18, soil:'dupont', canopy:'mixed', surface:'tread',
+  note:'A 1.2 in thunderstorm from 10 AM to 6 PM, then warm and partly cloudy days.',
+  days:[row(84,64,1.2,10,8,60,75,4), dry(86,65,40,70,3), dry(87,66,30,65,3), dry(88,66,30,62,3), dry(88,67,40,65,3), dry(87,66,40,68,3), dry(86,65,50,70,3), dry(86,65,50,70,3)]},
+ {id:'winter', name:'1.2 in, cold and clear after', date:'2027-01-15', now:12, soil:'dupont', canopy:'hardwood', surface:'tread',
+  note:'1.2 in overnight ending about noon, then cool clear days with frost at night. Lows reach 28 to 30°F, which only chills the surface, so this checks that light frost does not trigger the freeze rules.',
+  days:[row(46,38,1.2,0,12,90,92,4), dry(44,30,20,55,5), dry(46,28,10,50,5), dry(48,30,10,50,4), dry(50,32,20,55,4), dry(52,34,30,60,4), dry(52,36,30,60,4), dry(54,38,40,62,4)]},
+ {id:'thaw', name:'Hard freeze then thaw', date:'2027-01-20', now:6, soil:'dupont', canopy:'hardwood', surface:'tread',
+  note:'1 in of rain, then a hard freeze for two nights, then a warm-up. Shows the thaw rule that restarts the drying clock.',
+  days:[row(48,36,1.0,0,8,90,90,4), dry(36,18,20,50,6), dry(34,16,20,48,6), dry(46,28,30,55,5), dry(54,38,40,62,4), dry(56,40,40,64,4), dry(56,42,40,64,4), dry(55,42,40,64,4)]},
+ {id:'rock', name:'Big Rock slab, same storm', date:'2026-12-05', now:8, soil:'dupont', canopy:'open', surface:'slab',
+  note:'The December 5 forecast on bare, sunlit granite. Dryness here is about wet rock only, not moss slickness.',
+  days:[row(71,45,1.2,0,6,40,75,4), row(64,50,1.25,6,24,95,92,4), row(64,55,0,0,1,60,80,5), row(54,37,0,0,1,30,60,4), row(51,36,0,0,1,70,80,4), row(51,36,0,0,1,60,75,4), row(50,28,0,0,1,40,65,5), row(48,28,0,0,1,40,65,5)]}
+];
+
+var st = null;
+function fill(sel, obj){ $(sel).innerHTML = Object.keys(obj).map(function(k){return '<option value="'+k+'">'+obj[k].label+'</option>';}).join(''); }
+fill('soil', M.SOILS); fill('canopy', M.CANOPY); fill('aspect', M.ASPECT); fill('subsoil', M.SUBSOIL);
+
+function loadPreset(p){
+  var net = A.NETWORKS[0];
+  st = {soil:p.soil, canopy:p.canopy, aspect:'flat', subsoil:'free', surface:p.surface, antecedent:'normal', startDate:p.date, nowHour:p.now, nowDay:0,
+    lat:net.lat, lon:net.lon, z:net.z, net:net.id,
+    days:p.days.map(function(r){return Object.assign({}, r);}), preset:p.id};
+  $('presetNote').textContent = p.note;
+  syncInputs(); run();
+  Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed', b.dataset.id === p.id ? 'true' : 'false'); });
+}
+function syncInputs(){
+  ['soil','surface','canopy','aspect','subsoil','antecedent'].forEach(function(k){ $(k).value = st[k]; });
+  $('startDate').value = st.startDate; $('nowHour').value = st.nowHour; $('nowDay').value = (st.nowDay || 0) + 1;
+  $('lat').value = st.lat; $('lon').value = st.lon; $('elev').value = st.z; renderNets(); updateLinks();
+  var tb = $('dayTable').tBodies[0], html = '';
+  var keys = ['tmax','tmin','rain','rs','rh','cloud','rhum','wind'], steps = [1,1,0.01,1,1,5,5,0.5];
+  st.days.forEach(function(r, i){
+    html += '<tr><td class="lab">' + A.dayInfo(st.startDate, i).label + '</td>';
+    keys.forEach(function(k, j){ html += '<td><input type="number" inputmode="decimal" step="'+steps[j]+'" data-i="'+i+'" data-k="'+k+'" value="'+r[k]+'" aria-label="'+k+' day '+(i+1)+'"></td>'; });
+    html += '</tr>';
+  });
+  tb.innerHTML = html;
+}
+$('presets').innerHTML = PRESETS.map(function(p){ return '<button type="button" data-id="'+p.id+'" aria-pressed="false">'+p.name+'</button>'; }).join('');
+$('presets').addEventListener('click', function(e){ var b = e.target.closest('button'); if(!b) return; loadPreset(PRESETS.filter(function(p){return p.id===b.dataset.id;})[0]); });
+['soil','surface','canopy','aspect','subsoil','antecedent'].forEach(function(k){ $(k).addEventListener('change', function(){ st[k] = $(k).value; run(); }); });
+$('startDate').addEventListener('change', function(){ if($('startDate').value){ st.startDate = $('startDate').value; syncInputs(); run(); } });
+$('nowDay').addEventListener('input', function(){ var v = parseInt($('nowDay').value,10); if(!isNaN(v)){ st.nowDay = Math.max(0,Math.min(st.days.length-1,v-1)); run(); } });
+$('nowHour').addEventListener('input', function(){ var v = parseInt($('nowHour').value,10); if(!isNaN(v)){ st.nowHour = Math.max(0,Math.min(23,v)); run(); } });
+$('dayTable').addEventListener('input', function(e){ var t = e.target; if(!t.dataset.k) return; var v = parseFloat(t.value); if(isNaN(v)) return; st.days[+t.dataset.i][t.dataset.k] = v; run(); });
+
+var clamp = function(x,a,b){return Math.max(a,Math.min(b,x));};
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+
+function run(){
+  var cfg = A.buildCfg(st), sim = M.simulate(cfg), v = A.verdict(st, cfg, sim);
+  renderVerdict(st, cfg, sim, v); renderChart(cfg, sim, v);
+}
+
+
+function renderNets(){
+  var q = $('netSearch').value, list = A.searchNetworks(q);
+  $('netList').innerHTML = list.length ? list.map(function(n){ return '<button type="button" role="option" aria-selected="'+(st.net===n.id)+'" data-id="'+n.id+'">'+esc(n.name)+'<small>'+esc(n.area)+'</small></button>'; }).join('') : '<p class="hint">No match in the starter list. Type coordinates below instead.</p>';
+  var cur = A.NETWORKS.filter(function(n){return n.id===st.net;})[0];
+  $('netNote').textContent = cur ? ('Soil used: ' + cur.soilSrc + ' Coordinates are approximate; forecast grids are several kilometers wide, so small offsets do not matter.') : 'Custom coordinates. Pick a soil in the Scenario box.';
+}
+function updateLinks(){
+  $('lnkOM').href = A.openMeteoUrl(st.lat, st.lon);
+  $('lnkNWS').href = A.nwsUrl(st.lat, st.lon);
+  $('lnkSG').href = A.soilGridsUrl(st.lat, st.lon);
+}
+$('netSearch').addEventListener('input', renderNets);
+$('netList').addEventListener('click', function(e){
+  var b = e.target.closest('button'); if(!b) return;
+  var n = A.NETWORKS.filter(function(x){return x.id===b.dataset.id;})[0];
+  st.net = n.id; st.lat = n.lat; st.lon = n.lon; st.z = n.z; st.soil = n.soil; st.canopy = n.canopy;
+  syncInputs(); run();
+});
+function coordInput(){
+  var la = parseFloat($('lat').value), lo = parseFloat($('lon').value), el = parseFloat($('elev').value);
+  if(!isNaN(la) && la >= -90 && la <= 90) st.lat = la;
+  if(!isNaN(lo) && lo >= -180 && lo <= 180) st.lon = lo;
+  if(!isNaN(el)) st.z = el;
+  st.net = null; updateLinks(); renderNets(); run();
+}
+['lat','lon','elev'].forEach(function(id){ $(id).addEventListener('change', coordInput); });
+function setMsg(id, text, cls){ var el = $(id); el.textContent = text; el.className = 'msg ' + (cls || ''); }
+$('omImport').addEventListener('click', function(){
+  try {
+    var now = new Date(), pad = function(n){return n<10?'0'+n:''+n;};
+    var today = now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());
+    var r = A.parseOpenMeteo($('omPaste').value.trim(), today, now.getHours());
+    st.startDate = r.startDate; st.days = r.days; st.nowDay = r.nowDay; st.nowHour = r.nowHour; st.net = st.net;
+    $('presetNote').textContent = 'Imported from pasted Open-Meteo data. Rain start times are placed around midday because the data gives only rain hours per day.';
+    syncInputs(); run();
+    setMsg('omMsg', 'Filled ' + r.days.length + ' days starting ' + r.startDate + '.' + (r.defaults.length ? ' Not in the data, so I used defaults: ' + r.defaults.join(', ') + '.' : ''), 'good');
+  } catch(e){ setMsg('omMsg', (e instanceof SyntaxError ? 'That is not forecast data. Open the link, select all, copy, and paste again.' : e.message), 'err'); }
+});
+$('sgImport').addEventListener('click', function(){
+  try {
+    var r = A.parseSoilGrids($('sgPaste').value.trim());
+    var same = (st.soil === r.preset);
+    $('sgMsg').className = 'msg good';
+    $('sgMsg').innerHTML = esc('Sand ' + r.sand.toFixed(0) + '%, silt ' + r.silt.toFixed(0) + '%, clay ' + r.clay.toFixed(0) + '% at ' + (r.depth || '0 to 5 cm') + ': ' + r.tex + '. ') +
+      (same ? esc('This matches the soil already selected.') : esc('The model preset closest to this is "' + M.SOILS[r.preset].tex + '", and the selected soil is "' + M.SOILS[st.soil].tex + '". SoilGrids is a 250 m computer-made map, so treat it as a second opinion next to the soil survey. ')) +
+      (same ? '' : ' <button type="button" class="btn alt" id="sgApply">Use ' + esc(M.SOILS[r.preset].tex) + '</button>');
+    var ap = $('sgApply'); if(ap) ap.addEventListener('click', function(){ st.soil = r.preset; syncInputs(); run(); setMsg('sgMsg', 'Soil set to ' + M.SOILS[r.preset].tex + '.', 'good'); });
+  } catch(e){ setMsg('sgMsg', (e instanceof SyntaxError ? 'That is not soil data. Open the link, select all, copy, and paste again.' : e.message), 'err'); }
+});
+
+function renderVerdict(st, cfg, sim, v){
+  $('verdict').dataset.level = v.level;
+  $('vHead').textContent = v.head;
+  $('vAsof').textContent = 'As of ' + A.hourLabel(cfg, v.now) + ' · risk index ' + v.Rnow.toFixed(2) + ' of 1';
+  $('vModel').textContent = v.okLabel || 'Not within 8 days';
+  $('vModelNote').textContent = v.okLabel ? 'Risk stays below 0.25 for three hours from then.' : 'Later rain or slow drying keeps the tread wet through the whole window.';
+  if(v.rule){
+    $('vRule').textContent = (v.ruleLoBeyond ? 'After ' + cfg.days[cfg.days.length-1].label : v.ruleLoLabel) + (v.ruleHiBeyond ? ' to later' : ' to ' + v.ruleHiLabel);
+    $('vRuleNote').textContent = v.rule.inches.toFixed(2) + ' in of rain ending ' + A.hourLabel(cfg, Math.min(sim.nH-1, v.event.end)) + '; ' + v.rule.note + '.';
+  } else if(st.surface === 'slab'){ $('vRule').textContent = 'Not for bare rock'; $('vRuleNote').textContent = 'The wait-time rules describe dirt tread, so none is shown for rock.'; } else { $('vRule').textContent = 'No rain over 0.25 in'; $('vRuleNote').textContent = 'The rules of thumb apply to rain events of that size.'; }
+  $('vPlan').textContent = v.planLabel || 'After this window';
+  $('vPlanNote').textContent = 'The later of the model time and the early end of the rule window.';
+  var t = '';
+  if(st.surface === 'slab') t += '<p>Rock slab mode: this is about wet rock only. Expect slick patches from moss or lichen even when the rock looks dry, and frost on cold mornings.</p>';
+  if(v.agree === 'inside') t += '<p><span class="chip miss-ok">Answer confidence: medium</span> Model and rules point to the same time window.</p>';
+  else if(v.agree === 'model-early') t += '<p><span class="chip miss-warn">Answer confidence: low</span> The model is more optimistic than the rules by more than 6 hours. Trust the rules over the model here.</p>';
+  else if(v.agree === 'model-late') t += '<p><span class="chip miss-warn">Answer confidence: low</span> The model is slower than the rules by more than 6 hours. The calibration table shows it runs slow in winter, so the rule window is the better guide.</p>';
+  else t += '<p><span class="chip miss-warn">Answer confidence: low</span> Only one of the two methods gives a time for this scenario.</p>';
+  if(v.laterRain) t += '<p>More rain arrives ' + A.hourLabel(cfg, v.laterRain.start) + ' (' + (v.laterRain.mm/25.4).toFixed(2) + ' in). It re-wets the tread, so the plan time only holds if that rain misses or you ride before it.</p>';
+  if(sim.cycles.length) t += '<p>Freeze and thaw cycles in this window: ' + sim.cycles.length + '. Each one resets the drying clock.</p>';
+  t += '<p>DuPont closes all singletrack for large events (about 5 to 6 in of rain, flooding, snowmelt, rain with freeze and thaw). Check the forest status page before you drive up.</p>';
+  $('vText').innerHTML = t;
+}
+
+function renderChart(cfg, sim, v){
+  var W = 1000, X0 = 46, X1 = 984, n = sim.nH, sx = function(i){return X0 + (X1-X0) * i / n;};
+  var s = '';
+  // rain panel y 14..78
+  var maxMm = 4; for(var i=0;i<n;i++) maxMm = Math.max(maxMm, sim.rain[i]);
+  var bw = Math.max(1.5, (X1-X0)/n - 0.5);
+  s += '<text x="'+X0+'" y="11">rain: tallest bar is '+(maxMm/25.4).toFixed(2)+' in per hour</text>';
+  for(i=0;i<n;i++){ if(sim.rain[i] > 0.01){ var h = 62 * sim.rain[i] / maxMm; s += '<rect class="rainbar" x="'+sx(i).toFixed(1)+'" y="'+(78-h).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h.toFixed(1)+'"><title>'+A.hourLabel(cfg,i)+': '+(sim.rain[i]/25.4).toFixed(2)+' in</title></rect>'; } }
+  s += '<line class="axis" x1="'+X0+'" x2="'+X1+'" y1="78" y2="78"/>';
+  // risk panel y 92..240
+  var RY0 = 104, RY1 = 244, ry = function(r){return RY1 - (RY1-RY0) * r;};
+  // state ribbon
+  for(i=0;i<n;i++){
+    var c = sim.state[i] === 'frozen' ? 'var(--frzbg)' : (sim.state[i] === 'thawing' ? 'var(--badbg)' : (sim.R[i] < 0.25 ? 'var(--okbg)' : (sim.R[i] < 0.6 ? 'var(--warnbg)' : 'var(--badbg)')));
+    s += '<rect x="'+sx(i).toFixed(1)+'" y="'+RY0+'" width="'+(((X1-X0)/n)+0.6).toFixed(1)+'" height="'+(RY1-RY0)+'" fill="'+c+'"/>';
+  }
+  // rule window
+  if(v.rule){ var a = clamp(v.rule.lo, 0, n), b = clamp(v.rule.hi, 0, n); if(b > a) s += '<rect class="winbar" x="'+sx(a).toFixed(1)+'" y="'+(RY0-11)+'" width="'+(sx(b)-sx(a)).toFixed(1)+'" height="6" rx="2"><title>Rule-of-thumb window</title></rect>'; }
+  [0,0.25,0.6,1].forEach(function(r){ s += '<line class="axis" x1="'+X0+'" x2="'+X1+'" y1="'+ry(r)+'" y2="'+ry(r)+'"/><text x="'+(X0-6)+'" y="'+(ry(r)+4)+'" text-anchor="end">'+r+'</text>'; });
+  s += '<text x="'+X1+'" y="'+(RY0-16)+'" text-anchor="end">damage risk, 0 to 1</text>';
+  var pts = '', area = 'M'+sx(0)+','+ry(0);
+  for(i=0;i<n;i++){ var x = sx(i+0.5).toFixed(1), y = ry(sim.R[i]).toFixed(1); pts += (i?'L':'M') + x + ',' + y; area += 'L'+x+','+y; }
+  area += 'L'+sx(n-0.5).toFixed(1)+','+ry(0)+'Z';
+  s += '<path class="risk-area" d="'+area+'"/><path class="risk-line" d="'+pts+'"/>';
+  if(v.okHour >= 0) s += '<line class="okmark" x1="'+sx(v.okHour)+'" x2="'+sx(v.okHour)+'" y1="'+(RY0-8)+'" y2="'+(RY1+6)+'"/><text x="'+(sx(v.okHour)+4)+'" y="'+(RY0-16)+'" style="fill:var(--ok)">model ok</text>';
+  s += '<line class="now" x1="'+sx(v.now)+'" x2="'+sx(v.now)+'" y1="'+(RY0-8)+'" y2="'+(RY1+6)+'"/><text x="'+(sx(v.now)+4)+'" y="'+(RY0-16)+'">now</text>';
+  // temperature panel y 262..320
+  var TY0 = 276, TY1 = 328, tmin = 1e9, tmax = -1e9;
+  for(i=0;i<n;i++){ var f = A.C2F(sim.temp[i]); tmin = Math.min(tmin,f); tmax = Math.max(tmax,f); }
+  tmin = Math.min(tmin, 32) - 2; tmax = Math.max(tmax, 40) + 2;
+  var ty = function(f){return TY1 - (TY1-TY0) * (f - tmin) / (tmax - tmin);};
+  s += '<text x="'+X0+'" y="'+(TY0-8)+'">air temperature, °F</text><text x="'+(X0-6)+'" y="'+(TY0+4)+'" text-anchor="end">'+Math.round(tmax)+'</text><text x="'+(X0-6)+'" y="'+(TY1+4)+'" text-anchor="end">'+Math.round(tmin)+'</text>';
+  s += '<line class="frz" x1="'+X0+'" x2="'+X1+'" y1="'+ty(32).toFixed(1)+'" y2="'+ty(32).toFixed(1)+'"/><text x="'+(X1-2)+'" y="'+(ty(32)-3).toFixed(1)+'" text-anchor="end" style="fill:var(--frz)">32°F</text>';
+  var tp = ''; for(i=0;i<n;i++) tp += (i?'L':'M') + sx(i+0.5).toFixed(1) + ',' + ty(A.C2F(sim.temp[i])).toFixed(1);
+  s += '<path class="temp" d="'+tp+'"/>';
+  // day ticks
+  for(var d=0; d<=cfg.days.length; d++){ var xx = sx(d*24); s += '<line class="axis" x1="'+xx+'" x2="'+xx+'" y1="'+TY1+'" y2="'+(TY1+5)+'"/>'; if(d<cfg.days.length) s += '<text x="'+(xx+3)+'" y="'+(TY1+17)+'">'+cfg.days[d].label+'</text>'; }
+  $('chart').setAttribute('viewBox','0 0 '+W+' 352');
+  $('chart').innerHTML = s;
+  $('legend').innerHTML = '<span><i style="background:var(--okbg);border:1px solid var(--ok)"></i>low risk (below 0.25)</span><span><i style="background:var(--warnbg);border:1px solid var(--warn)"></i>moderate</span><span><i style="background:var(--badbg);border:1px solid var(--bad)"></i>high, or thawing</span><span><i style="background:var(--frzbg);border:1px solid var(--frz)"></i>frozen ground</span><span><i style="background:var(--acc)"></i>rule-of-thumb window (bar above the risk panel)</span><span><i style="background:var(--ok);height:3px;vertical-align:3px"></i>model low-risk time</span>';
+}
+
+function renderCalib(){
+  var rows = A.calibrationRows(), html = '', sq = 0, cnt = 0;
+  rows.forEach(function(r){
+    var miss = r.model == null ? null : r.model - r.rule, cls = 'miss-ok', txt = 'no result';
+    if(miss != null){ var ratio = (r.model + 6) / (r.rule + 6); cls = (ratio > 0.75 && ratio < 1.33) ? 'miss-ok' : ((ratio > 0.5 && ratio < 2) ? 'miss-warn' : 'miss-bad'); txt = (miss > 0 ? '+' : '') + Math.round(miss) + ' h'; sq += Math.pow(Math.log(ratio),2); cnt++; }
+    html += '<tr><td>'+esc(M.SOILS[r.soil].tex)+'</td><td>'+(r.season==='SUMMER'?'Summer':'Winter')+'</td><td class="n">'+r.rain.toFixed(1)+'</td><td class="n">'+r.rule+'</td><td class="n">'+(r.model==null?'-':Math.round(r.model))+'</td><td class="n '+cls+'">'+txt+'</td><td>'+esc(r.why)+'</td></tr>';
+  });
+  $('calTable').tBodies[0].innerHTML = html;
+  $('calSummary').innerHTML = 'Typical miss is a factor of about ' + Math.exp(Math.sqrt(sq/Math.max(1,cnt))).toFixed(1) + ' (after allowing 6 hours of slack). Known problems: winter drying runs about 1.5 to 2 times too slow, clay soils dry too fast, and the model gives the same answer for any rain above about 1 in because the top layers are already full. Treat the model time as a cross-check and lean on the rule window.';
+}
+
+var EV = [
+ {t:'Wait-time rules of thumb (24 h summer, 48 h winter; a day per inch; 24 to 48 h per inch; 48 h per inch for non-granitic soil)', c:'med', cl:'Source confidence: medium-low. Answer confidence: medium',
+  p:'Trail-club and mountain-bike forum guidance, read as search excerpts and pages. They agree within a factor of two but none states its own evidence, and most are written for a particular region. I used them as the benchmark, not as truth.'},
+ {t:'Sand about a day, clay two to three days, for 0.5 in', c:'low', cl:'Source confidence: low-medium. Answer confidence: low',
+  p:'Trail-building writing that gives soil-type wait times. The clay figure is the roughest number in the table. DuPont has little pure clay on the tread, so it matters mainly for low spots and exposed subsoil.'},
+ {t:'About 25% volumetric moisture is the best traction', c:'low', cl:'Source confidence: low-medium. Answer confidence: low',
+  p:'A trail-building discussion attributed to Gallo. I did not trace it to a measurement, so I used it only to place the damage threshold above field capacity, not to set a number.'},
+ {t:'Soil water properties', c:'high', cl:'Source confidence: high for the tables. Answer confidence: medium',
+  p:'Saturated conductivity and porosity by soil texture (Rawls and co-authors, as tabulated by Pacific Northwest National Laboratory) and the Clapp–Hornberger drainage exponent (Illinois State Water Survey table). These are texture averages. Real compacted trail tread can differ by an order of magnitude, which is why I fitted one tread factor.'},
+ {t:'Evaporation: FAO-56 Penman–Monteith', c:'high', cl:'Source confidence: high. Answer confidence: high for open ground, low under canopy',
+  p:'FAO Irrigation and Drainage Paper 56. My code reproduces its worked Example 18 (3.88 mm per day). The canopy, wind-shelter and slope-direction multipliers are my estimates and are not from FAO.'},
+ {t:'Evaporation depth limits (FAO-56 Table 19)', c:'low', cl:'Source confidence: not verified. Answer confidence: low',
+  p:'I could not retrieve the table. The readily evaporable and total evaporable water values are mid-range numbers I recalled for each soil type.'},
+ {t:'Freeze and thaw', c:'med', cl:'Source confidence: medium. Answer confidence: low-medium',
+  p:'Trail-builder and soil-science descriptions agree on the mechanism: frozen ground is firm, thawing topsoil sits saturated over a frozen layer that cannot drain, and each cycle loosens soil. The 18-hour hold after thaw and the thresholds I used for frozen ground are my choices.'},
+ {t:'DuPont conditions', c:'med', cl:'Source confidence: medium. Answer confidence: medium',
+  p:'Soils are mostly well-drained sandy loams from granite (Evard, Edneyville and Ashe series), with clay-rich subsoil in places and bare granite domes at Big Rock and Cedar Rock. All singletrack closes for large events; the gravel roads stay open. Rainfall can exceed 80 in a year.'},
+ {t:'Trail sensor project with red, yellow, green and blue wetness states', c:'low', cl:'Not read',
+  p:'A public GitHub repository for a trail moisture sensor. The page fetch was rate-limited three times, so I only saw search snippets and took no thresholds from it.'},
+ {t:'Weather and soil data sources on the page', c:'med', cl:'Source confidence: medium-high. Answer confidence: medium',
+  p:'The December 5 forecast came from the National Weather Service forecast page. Open-Meteo (free forecast data, including a model estimate of soil moisture) and SoilGrids (a worldwide computer-made soil map, 250 m cells) are linked for you to open yourself. For DuPont, SoilGrids reads sand 46% and clay 29% at 0 to 5 cm, which is sandy clay loam. The county soil survey I used for the default says sandy loam. They disagree, and the soil survey is the better source.'},
+ {t:'Not found', c:'low', cl:'Gap',
+  p:'I found no study that measures rut depth against rainfall and soil moisture on mountain-bike trails, and no DuPont wetness measurements. Everything here is physics plus rules of thumb. A soil-moisture probe in the tread would do more than any further tuning.'}
+];
+$('evList').innerHTML = EV.map(function(e){ return '<article><h3>'+esc(e.t)+'</h3><p class="conf-'+e.c+'"><b>'+esc(e.cl)+'</b></p><p>'+esc(e.p)+'</p></article>'; }).join('');
+
+renderCalib();
+loadPreset(PRESETS[0]);
+})();
+</script>
+</body>
+</html>

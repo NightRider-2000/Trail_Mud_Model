@@ -1,0 +1,60 @@
+// Builds the trail index served with the page: data/trails/<lat>_<lon>.json (1-degree tiles) plus data/trails/index.json.
+// Input: GeoJSON text sequences made by `osmium export -f geojsonseq --add-unique-id=type_id` from OpenStreetMap
+// extracts that were filtered to mountain-bike ways (see .github/workflows/trail-index.yml).
+// Output elements use the same shape as an Overpass `out tags center` response, so the page parses both the same way.
+// Usage: node scripts/build_trail_index.js <outDir> <state-name>:<file.geojsonseq> [...]
+const fs = require('fs'), path = require('path'), readline = require('readline');
+const KEEP = ['name', 'highway', 'mtb:scale', 'mtb:scale:imba', 'surface', 'bicycle', 'mtb', 'access', 'route'];
+const HW = /^(path|track|cycleway|bridleway|footway)$/;
+
+function bboxOf(coords, b) {
+  if (typeof coords[0] === 'number') { b[0] = Math.min(b[0], coords[1]); b[1] = Math.min(b[1], coords[0]); b[2] = Math.max(b[2], coords[1]); b[3] = Math.max(b[3], coords[0]); return b; }
+  coords.forEach(c => bboxOf(c, b)); return b;
+}
+function wanted(t) {
+  if (!HW.test(t.highway || '')) return false;
+  if (t['mtb:scale'] != null || t['mtb:scale:imba'] != null) return true;
+  if (/^(yes|designated)$/.test(t.mtb || '') && t.highway !== 'footway') return true;
+  if (t.bicycle === 'designated' && /^(path|cycleway|bridleway)$/.test(t.highway)) return true;
+  return false;
+}
+async function readSeq(file, onFeature) {
+  const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+  for await (let line of rl) {
+    line = line.replace(/^\x1e/, '').trim();
+    if (!line) continue;
+    try { onFeature(JSON.parse(line)); } catch (e) { /* skip a bad line */ }
+  }
+}
+async function main() {
+  const [outDir, ...inputs] = process.argv.slice(2);
+  if (!outDir || !inputs.length) { console.error('usage: node scripts/build_trail_index.js <outDir> <name>:<file> ...'); process.exit(2); }
+  const tiles = {}, covered = [], seen = new Set();
+  for (const spec of inputs) {
+    const i = spec.indexOf(':'), name = spec.slice(0, i), file = spec.slice(i + 1);
+    const area = [90, 180, -90, -180]; let n = 0;
+    await readSeq(file, f => {
+      const t = f.properties || {}, id = String(f.id || t['@id'] || '');
+      if (!f.geometry || !wanted(t)) return;
+      const m = id.match(/^([wnr])(\d+)$/); if (!m) return;
+      if (seen.has(id)) return; seen.add(id);
+      const b = bboxOf(f.geometry.coordinates, [90, 180, -90, -180]);
+      bboxOf([[b[1], b[0]], [b[3], b[2]]], area);
+      const lat = +((b[0] + b[2]) / 2).toFixed(5), lon = +((b[1] + b[3]) / 2).toFixed(5);
+      const tags = {}; KEEP.forEach(k => { if (t[k] != null) tags[k] = String(t[k]); });
+      const key = Math.floor(lat) + '_' + Math.floor(lon);
+      (tiles[key] = tiles[key] || []).push({ type: { w: 'way', n: 'node', r: 'relation' }[m[1]], id: +m[2], center: { lat, lon }, tags });
+      n++;
+    });
+    covered.push({ name, ways: n, bbox: area.map(x => +x.toFixed(3)) });
+    console.log(name, n, 'ways, bbox', area.map(x => x.toFixed(2)).join(','));
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const f of fs.readdirSync(outDir)) if (/^-?\d+_-?\d+\.json$/.test(f)) fs.unlinkSync(path.join(outDir, f));
+  const counts = {};
+  Object.keys(tiles).sort().forEach(k => { counts[k] = tiles[k].length; fs.writeFileSync(path.join(outDir, k + '.json'), JSON.stringify({ elements: tiles[k] })); });
+  const index = { built: new Date().toISOString(), source: 'OpenStreetMap contributors, via Geofabrik extracts (ODbL)', covered, tiles: counts };
+  fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index, null, 1));
+  console.log('tiles', Object.keys(counts).length, 'ways', Object.values(counts).reduce((a, b) => a + b, 0));
+}
+main().catch(e => { console.error(e); process.exit(1); });
