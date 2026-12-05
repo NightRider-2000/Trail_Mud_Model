@@ -5,7 +5,7 @@ A single web page that estimates when mountain bike trails are dry enough to rid
 It is a heuristic model checked against published wait-time rules of thumb. It is **not** a measurement of any real trail, and its typical miss is about a factor of 1.6 (see [Accuracy and known failures](#accuracy-and-known-failures)).
 
 - Page: `dist/index.html` (one self-contained file). Hosted with GitHub Pages once Pages is turned on for this repository (see [Hosting](#hosting)).
-- Run it automatically for a zip code: add `?zip=28712` to the address. The page also remembers the last zip code you searched.
+- It runs automatically on load: for the zip code in the address (`?zip=28712`), otherwise the last zip code you searched, otherwise the default 29607 (Greenville SC). The default is `DEFAULT_ZIP` in `src/template.html`.
 
 ## Contents
 

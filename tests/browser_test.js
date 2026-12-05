@@ -154,7 +154,11 @@ async function open(browser, mode, url) {
 
   // 4. Bad zip code.
   {
-    const { pg } = await open(b, 'ok', '');
+    const { pg, log } = await open(b, 'ok', '');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    assert(log.some(u => u.endsWith('/us/29607')), 'default zip 29607 runs with no ?zip= and nothing remembered');
+    assert.strictEqual(await pg.inputValue('#zip'), '29607');
+    ok('default zip code is 29607');
     await pg.fill('#zip', '123'); await pg.click('#findBtn');
     assert(/5-digit/.test(await pg.innerText('#srcSteps')));
     ok('bad zip code message');

@@ -73,9 +73,9 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
 .lv.black{background:#111;transform:rotate(45deg) scale(.8)}.lv.dblack{background:#111;transform:rotate(45deg) scale(.8);box-shadow:9px -9px 0 #111;margin-right:14px}.lv.none{background:transparent;border-style:dashed;border-radius:50%}
 </style>
 <h2>Trails near a zip code</h2>
-<p class="hint">Enter a US zip code. The page finds mountain bike trails rated green or harder in OpenStreetMap, then pulls past and forecast weather, the USDA soil survey and terrain slope for each one, and runs the model. Nothing is typed in by hand. Bookmark the page with <code>?zip=12345</code> on the end to run it automatically.</p>
+<p class="hint">Enter a US zip code. The page finds mountain bike trails rated green or harder in OpenStreetMap, then pulls past and forecast weather, the USDA soil survey and terrain slope for each one, and runs the model. Nothing is typed in by hand. It runs for 29607 (Greenville SC) by default, or for the last zip code you searched. Add <code>?zip=12345</code> to the address to run another one automatically.</p>
 <form id="areaForm">
- <label>Zip code<input type="text" id="zip" inputmode="numeric" autocomplete="postal-code" placeholder="28712" maxlength="10"></label>
+ <label>Zip code<input type="text" id="zip" inputmode="numeric" autocomplete="postal-code" placeholder="29607" maxlength="10"></label>
  <label>Distance<select id="radius"><option value="15">15 miles</option><option value="30">30 miles</option><option value="60" selected>60 miles</option></select></label>
  <label>Easiest rating to show<select id="minLevel"><option value="0">White (easiest) and up</option><option value="1" selected>Green and up</option><option value="2">Blue and up</option><option value="3">Black and up</option></select></label>
  <label>Tree cover (applies to all)<select id="areaCanopy"></select></label>
@@ -648,10 +648,11 @@ $('evList').innerHTML = EV.map(function(e){ return '<article><h3>'+esc(e.t)+'</h
 
 renderCalib();
 loadPreset(PRESETS[0]);
+var DEFAULT_ZIP = '29607'; // used when the address has no ?zip= and no search is remembered
 (function init(){
   var q = null; try { q = new URL(location.href).searchParams.get('zip'); } catch(e){}
   var last = null; try { last = localStorage.getItem('twm-last-zip'); } catch(e){}
-  var z = T.cleanZip(q || last || '');
+  var z = T.cleanZip(q || last || DEFAULT_ZIP);
   // Start the detail view on live DuPont data, then run the zip search if there is one.
   var n = A.NETWORKS[0]; st.where = n.name + ' (starter network)'; liveLoad();
   if(z){ $('zip').value = z; findTrails(); }
