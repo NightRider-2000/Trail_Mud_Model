@@ -40,6 +40,8 @@
       throw new Error(why);
     });
   }
+  // One retry for a timeout or network error (Open-Meteo answered single points in 5 s at times on 2026-12-05).
+  function fetchRetry(url, opts, ms) { return fetchText(url, opts, ms).catch(function () { return fetchText(url, opts, ms); }); }
   function host(u) { var m = String(u).match(/^https?:\/\/([^\/]+)/); return m ? m[1] : u; }
   function errText(r) {
     try { var o = JSON.parse(r.text); if (o && o.reason) return o.reason; } catch (e) { /* not JSON */ }
@@ -117,7 +119,7 @@
       return pr.then(function (acc) {
         var url = T.openMeteoMultiUrl(b, 7, 7), c = cacheGet('om:' + url, TTL.weather);
         if (c) return acc.concat(c.v.map(function (x) { x._fetched = c.t; return x; }));
-        return fetchText(url, null, 15000).then(function (r) {
+        return fetchRetry(url, null, 30000).then(function (r) {
           if (!r.ok) throw new Error('Open-Meteo: ' + errText(r));
           var locs = T.parseOpenMeteoMulti(r.text), t = Date.now();
           cacheSet('om:' + url, locs); return acc.concat(locs.map(function (x) { x._fetched = t; return x; }));
@@ -159,7 +161,7 @@
     return T.chunk(need, 20).reduce(function (pr, b) {
       return pr.then(function () {
         var pts = []; b.forEach(function (p) { pts = pts.concat(T.terrainPoints(p.lat, p.lon, 100)); });
-        return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+        return fetchRetry(T.elevationUrl(pts), null, 30000).then(function (r) {
           if (!r.ok) throw new Error('Elevation: ' + errText(r));
           var e = T.parseElevation(r.text);
           b.forEach(function (p, i) {
@@ -196,7 +198,7 @@
         var pts = []; call.forEach(function (j) { pts = pts.concat(j.flat); });
         var tries = 0;
         var go = function () {
-          return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+          return fetchRetry(T.elevationUrl(pts), null, 30000).then(function (r) {
             if (!r.ok) {
               var why = errText(r);
               if ((r.status === 429 || /limit/i.test(why)) && tries++ < 2) { if (onPart) onPart(out, 'waiting'); return sleep(api.retryMs).then(go); }

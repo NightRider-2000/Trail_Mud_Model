@@ -155,8 +155,12 @@ async function open(browser, mode, url) {
     assert(/trail index built 2026-12-05/.test(steps), steps);
     assert(/outside the indexed states/.test(steps), 'circle reaches south of the test index box');
     assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0);
+    // Default filters: 60 mi, 1 to 20 mi long, 0 to 2000 ft. Test segments are 400 m x n long, so the shortest drop out.
+    assert.deepStrictEqual(await pg.$$eval('#distMax,#lenMin,#lenMax,#climbMin,#climbMax', els => els.map(e => e.value)), ['60', '1', '20', '0', '2000']);
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 16);
+    await pg.fill('#lenMin', '');
     assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
-    ok('trail index next to the page is used instead of Overpass');
+    ok('trail index next to the page is used instead of Overpass; default filters');
     // Length column, separate distance column, and filters.
     assert.strictEqual(await pg.innerText('#distHead'), 'DISTANCE FROM 28712');
     const lens = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => td.innerText));
@@ -194,6 +198,9 @@ async function open(browser, mode, url) {
     const box = await pg.$eval('#filterSec', el => el.getBoundingClientRect().bottom), tbl = await pg.$eval('#trailWrap', el => el.getBoundingClientRect().top);
     assert(box < tbl, 'filter section sits above the table');
     ok('elevation gain column and distance / elevation gain filters');
+    await pg.click('#filterReset');
+    assert.deepStrictEqual(await pg.$$eval('#distMax,#lenMin,#lenMax,#climbMin,#climbMax', els => els.map(e => e.value)), ['60', '1', '20', '0', '2000']);
+    ok('reset filters to defaults');
     await pg.close(); srv.close();
   }
 
@@ -220,8 +227,10 @@ async function open(browser, mode, url) {
     const srv = http.createServer((req, res) => { const f = path.join(dir, req.url.split('?')[0]); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); } res.writeHead(200); fs.createReadStream(f).pipe(res); }).listen(0);
     await pg.route('http://localhost:*/**', r => r.continue());
     await pg.goto('http://localhost:' + srv.address().port + '/index.html?zip=28712');
-    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    await pg.waitForFunction(() => document.querySelector('#trailTable tbody') && /Showing/.test(document.getElementById('areaSummary').innerText), null, { timeout: 20000 });
+    await pg.fill('#lenMin', '');
     await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
     const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
     assert(limited >= 2 && climbs.every(x => / ft$/.test(x)), limited + ' ' + climbs.join('|'));
     ok('elevation rate limit: waits and retries, then fills every row');

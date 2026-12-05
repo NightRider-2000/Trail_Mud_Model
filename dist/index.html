@@ -101,7 +101,8 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
 #filterSec input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
 </style>
 <h2>Filter trails</h2>
-<p class="hint">Changes the table right away without downloading again. Your settings are remembered.</p>
+<p class="hint">Changes the table right away without downloading again. Your settings are remembered. Defaults: green to double black, within 60 miles, 1 to 20 miles long, 0 to 2,000 ft of elevation gain.</p>
+<div class="btnrow"><button type="button" class="btn alt" id="filterReset">Reset filters to defaults</button></div>
 <div class="frow" id="lvFilter" role="group" aria-label="Trail rating">
  <span class="ftitle">Trail rating</span>
  <label class="chk"><input type="checkbox" value="0"><i class="lv white"></i>White</label>
@@ -113,17 +114,17 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
 </div>
 <div class="frow">
  <span class="ftitle">Distance from zip code</span>
- <label>Within (miles)<input type="number" id="distMax" min="0" step="5" inputmode="decimal" placeholder="any"></label>
+ <label>Within (miles)<input type="number" id="distMax" min="0" step="5" inputmode="decimal" placeholder="any" value="60"></label>
 </div>
 <div class="frow">
  <span class="ftitle">Trail length</span>
- <label>At least (miles)<input type="number" id="lenMin" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
- <label>At most (miles)<input type="number" id="lenMax" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
+ <label>At least (miles)<input type="number" id="lenMin" min="0" step="0.5" inputmode="decimal" placeholder="any" value="1"></label>
+ <label>At most (miles)<input type="number" id="lenMax" min="0" step="0.5" inputmode="decimal" placeholder="any" value="20"></label>
 </div>
 <div class="frow">
  <span class="ftitle">Elevation gain</span>
- <label>At least (feet)<input type="number" id="climbMin" min="0" step="50" inputmode="decimal" placeholder="any"></label>
- <label>At most (feet)<input type="number" id="climbMax" min="0" step="50" inputmode="decimal" placeholder="any"></label>
+ <label>At least (feet)<input type="number" id="climbMin" min="0" step="50" inputmode="decimal" placeholder="any" value="0"></label>
+ <label>At most (feet)<input type="number" id="climbMax" min="0" step="50" inputmode="decimal" placeholder="any" value="2000"></label>
  <label class="chk"><input type="checkbox" id="lenUnknown" checked> Keep trails whose length or elevation gain is unknown</label>
 </div>
 </section>
@@ -1280,6 +1281,8 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       throw new Error(why);
     });
   }
+  // One retry for a timeout or network error (Open-Meteo answered single points in 5 s at times on 2026-12-05).
+  function fetchRetry(url, opts, ms) { return fetchText(url, opts, ms).catch(function () { return fetchText(url, opts, ms); }); }
   function host(u) { var m = String(u).match(/^https?:\/\/([^\/]+)/); return m ? m[1] : u; }
   function errText(r) {
     try { var o = JSON.parse(r.text); if (o && o.reason) return o.reason; } catch (e) { /* not JSON */ }
@@ -1357,7 +1360,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       return pr.then(function (acc) {
         var url = T.openMeteoMultiUrl(b, 7, 7), c = cacheGet('om:' + url, TTL.weather);
         if (c) return acc.concat(c.v.map(function (x) { x._fetched = c.t; return x; }));
-        return fetchText(url, null, 15000).then(function (r) {
+        return fetchRetry(url, null, 30000).then(function (r) {
           if (!r.ok) throw new Error('Open-Meteo: ' + errText(r));
           var locs = T.parseOpenMeteoMulti(r.text), t = Date.now();
           cacheSet('om:' + url, locs); return acc.concat(locs.map(function (x) { x._fetched = t; return x; }));
@@ -1399,7 +1402,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     return T.chunk(need, 20).reduce(function (pr, b) {
       return pr.then(function () {
         var pts = []; b.forEach(function (p) { pts = pts.concat(T.terrainPoints(p.lat, p.lon, 100)); });
-        return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+        return fetchRetry(T.elevationUrl(pts), null, 30000).then(function (r) {
           if (!r.ok) throw new Error('Elevation: ' + errText(r));
           var e = T.parseElevation(r.text);
           b.forEach(function (p, i) {
@@ -1436,7 +1439,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
         var pts = []; call.forEach(function (j) { pts = pts.concat(j.flat); });
         var tries = 0;
         var go = function () {
-          return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+          return fetchRetry(T.elevationUrl(pts), null, 30000).then(function (r) {
             if (!r.ok) {
               var why = errText(r);
               if ((r.status === 429 || /limit/i.test(why)) && tries++ < 2) { if (onPart) onPart(out, 'waiting'); return sleep(api.retryMs).then(go); }
@@ -1731,14 +1734,20 @@ function passesFilter(t){
   else { if(f.cmin != null && c < f.cmin) return false; if(f.cmax != null && c > f.cmax) return false; }
   return true;
 }
+var FILTER_DEFAULTS = null; // captured from the markup before saved settings are applied
 function saveFilters(){ try { localStorage.setItem('twm-filters', JSON.stringify(readFilters())); } catch(e){} }
 (function loadFilters(){
+  FILTER_DEFAULTS = readFilters();
   var f = null; try { f = JSON.parse(localStorage.getItem('twm-filters') || 'null'); } catch(e){}
   if(!f) return;
-  Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ if(f.lv && i.value in f.lv) i.checked = !!f.lv[i.value]; });
-  [['lenMin','min'],['lenMax','max'],['climbMin','cmin'],['climbMax','cmax'],['distMax','dist']].forEach(function(p){ if(f[p[1]] != null) $(p[0]).value = f[p[1]]; });
-  $('lenUnknown').checked = f.keepUnknown !== false;
+  applyFilters(f);
 })();
+function applyFilters(f){
+  Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ if(f.lv && i.value in f.lv) i.checked = !!f.lv[i.value]; });
+  [['lenMin','min'],['lenMax','max'],['climbMin','cmin'],['climbMax','cmax'],['distMax','dist']].forEach(function(p){ $(p[0]).value = f[p[1]] != null ? f[p[1]] : ''; });
+  $('lenUnknown').checked = f.keepUnknown !== false;
+}
+$('filterReset').addEventListener('click', function(){ applyFilters(FILTER_DEFAULTS); try { localStorage.removeItem('twm-filters'); } catch(e){} renderArea(); });
 $('filterSec').addEventListener('input', function(){ saveFilters(); renderArea(); });
 $('filterSec').addEventListener('change', function(){ saveFilters(); renderArea(); });
 function townCell(t){
