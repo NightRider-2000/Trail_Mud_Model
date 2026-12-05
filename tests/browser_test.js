@@ -122,6 +122,36 @@ async function open(browser, mode, url) {
     await pg.close();
   }
 
+  // 5. Served over HTTP with a trail index next to the page: the index is used and Overpass is not called.
+  {
+    const http = require('http'), os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
+    fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
+    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
+    els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
+    fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
+    Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k] })));
+    const counts = {}; Object.keys(tiles).forEach(k => counts[k] = tiles[k].length);
+    fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [34.9, -84.4, 36.6, -75.4] }], tiles: counts }));
+    const srv = http.createServer((req, res) => {
+      const f = path.join(dir, decodeURIComponent(req.url.split('?')[0]));
+      if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'application/json' }); fs.createReadStream(f).pipe(res);
+    }).listen(0);
+    const port = srv.address().port;
+    const pg = await b.newPage(); const log = [];
+    await pg.route('**/*', r => r.request().url().startsWith('http://localhost') ? r.continue() : router('ok', log)(r));
+    await pg.goto('http://localhost:' + port + '/index.html?zip=28712');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    const steps = await pg.innerText('#srcSteps');
+    assert(/trail index built 2026-12-05/.test(steps), steps);
+    assert(/outside the indexed states/.test(steps), 'circle reaches south of the test index box');
+    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0);
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
+    ok('trail index next to the page is used instead of Overpass');
+    await pg.close(); srv.close();
+  }
+
   // 4. Bad zip code.
   {
     const { pg } = await open(b, 'ok', '');

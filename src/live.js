@@ -58,8 +58,36 @@
     });
   }
 
+  // Trail index built weekly by .github/workflows/trail-index.yml and served next to the page (data/trails/).
+  // Used first when the search point is inside a covered state; otherwise, or if it cannot be read, live Overpass.
+  var INDEX_BASE = 'data/trails/';
+  function indexTrails(lat, lon, radiusMi) {
+    return fetchText(INDEX_BASE + 'index.json', null, 10000).then(function (r) {
+      if (!r.ok) throw new Error('no trail index (HTTP ' + r.status + ')');
+      var ix = JSON.parse(r.text);
+      var inside = (ix.covered || []).filter(function (c) { var b = c.bbox; return lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3]; });
+      if (!inside.length) throw new Error('this zip code is outside the states in the trail index');
+      var need = T.tilesFor(lat, lon, radiusMi).filter(function (k) { return ix.tiles && ix.tiles[k]; });
+      return Promise.all(need.map(function (k) {
+        return fetchText(INDEX_BASE + k + '.json', null, 15000).then(function (t) { if (!t.ok) throw new Error('tile ' + k + ' HTTP ' + t.status); return JSON.parse(t.text).elements; });
+      })).then(function (parts) {
+        var els = [].concat.apply([], parts);
+        var edge = T.circleLeavesCover(lat, lon, radiusMi, ix.covered);
+        return { elements: els, osmBase: ix.built, server: 'trail index built ' + ix.built.slice(0, 10) + ' from Geofabrik extracts (' + ix.covered.map(function (c) { return c.name; }).join(', ') + ')', edge: edge };
+      });
+    });
+  }
+
   // Tries each Overpass server in turn; a busy server often answers 200 with an HTML error page.
-  function trails(lat, lon, radiusMi, includeUnrated, onTry) {
+  function trails(lat, lon, radiusMi, includeUnrated, onTry, opts) {
+    opts = opts || {};
+    if (!opts.liveOnly) {
+      if (onTry) onTry('trail index', 0);
+      return indexTrails(lat, lon, radiusMi).catch(function (e) {
+        if (onTry) onTry('live OpenStreetMap servers; trail index not used: ' + e.message, 0);
+        return trails(lat, lon, radiusMi, includeUnrated, onTry, { liveOnly: true });
+      });
+    }
     var q = T.overpassQuery(lat, lon, radiusMi, includeUnrated);
     var key = 'ov:' + q;
     var c = cacheGet(key, TTL.trails); if (c) return Promise.resolve(Object.assign({ cached: c.t }, c.v));
@@ -175,8 +203,8 @@
       step('zip', 'ok', z.place + ', ' + z.state + ' (' + z.lat.toFixed(3) + ', ' + z.lon.toFixed(3) + ') from Zippopotam.us');
       step('trails', 'run', 'Asking OpenStreetMap for trails within ' + opts.radiusMi + ' miles. This can take 10 to 60 seconds…');
       return trails(z.lat, z.lon, opts.radiusMi, opts.includeUnrated, function (h, round) {
-        step('trails', 'run', 'Asking OpenStreetMap (' + h + (round ? ', second try' : '') + ') for trails within ' + opts.radiusMi + ' miles…');
-      });
+        step('trails', 'run', 'Getting OpenStreetMap trails within ' + opts.radiusMi + ' miles (' + h + (round ? ', second try' : '') + ')…');
+      }, { liveOnly: opts.liveOnly });
     }).then(function (ov) {
       var g = T.groupTrails(ov.elements, res.origin, opts.radiusMi, opts);
       res.dropped = g.dropped; res.totalFound = g.trails.length; res.osmBase = ov.osmBase;
@@ -184,7 +212,7 @@
       res.trails = g.trails.slice(0, max); res.capped = g.trails.length > max;
       step('trails', res.trails.length ? 'ok' : 'warn', g.trails.length + ' trails from OpenStreetMap' + (ov.server ? ' (' + ov.server + ')' : '') +
         (ov.osmBase ? ', map data as of ' + ov.osmBase.replace('T', ' ').replace('Z', ' UTC') : '') + (ov.cached ? ', saved copy from ' + new Date(ov.cached).toLocaleString() : '') +
-        (res.capped ? '. Showing the nearest ' + max + '.' : '.'));
+        (res.capped ? '. Showing the nearest ' + max + '.' : '.') + (ov.edge ? ' Part of the search circle is outside the indexed states, so trails there are missing.' : ''));
       if (!res.trails.length) return res;
       var cells = T.weatherCells(res.trails, 0.1);
       res.cells = cells;

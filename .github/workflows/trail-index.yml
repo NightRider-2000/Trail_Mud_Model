@@ -1,0 +1,47 @@
+# Rebuilds the trail index (data/trails/) from OpenStreetMap extracts once a week, so the page does not depend on
+# the public Overpass servers being up. States are listed in STATES below; add Geofabrik names to cover more.
+name: Trail index
+on:
+  schedule:
+    - cron: '17 7 * * 1'   # Mondays 07:17 UTC
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/build_trail_index.js'
+      - '.github/workflows/trail-index.yml'
+permissions:
+  contents: write
+concurrency:
+  group: trail-index
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STATES: 'north-carolina south-carolina georgia tennessee virginia'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install osmium
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Download, filter and export each state
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/osm
+          ARGS=""
+          for s in $STATES; do
+            curl -fsSL --retry 4 --retry-delay 30 -o /tmp/osm/$s.pbf "https://download.geofabrik.de/north-america/us/$s-latest.osm.pbf"
+            osmium tags-filter /tmp/osm/$s.pbf w/mtb:scale w/mtb:scale:imba w/mtb=yes,designated w/bicycle=designated -o /tmp/osm/$s-mtb.pbf --overwrite
+            osmium export /tmp/osm/$s-mtb.pbf -f geojsonseq --add-unique-id=type_id --geometry-types=linestring,polygon -o /tmp/osm/$s.geojsonseq --overwrite
+            rm /tmp/osm/$s.pbf
+            ARGS="$ARGS $s:/tmp/osm/$s.geojsonseq"
+          done
+          node scripts/build_trail_index.js data/trails $ARGS
+      - name: Commit the index
+        run: |
+          git config user.name "trail-index bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/trails
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Update trail index from OpenStreetMap ($(date -u +%Y-%m-%d))"
+          git push

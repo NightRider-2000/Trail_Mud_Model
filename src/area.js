@@ -261,6 +261,19 @@
     return { st: st, cfg: cfg, sim: sim, v: v, rain: rainSummary(p.days, p.nowDay), defaults: p.defaults };
   }
 
+  // 1-degree tile keys ("35_-83") that a circle of radiusMi around a point touches.
+  function tilesFor(lat, lon, radiusMi) {
+    var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180)), out = [];
+    for (var a = Math.floor(lat - dLat); a <= Math.floor(lat + dLat); a++)
+      for (var b = Math.floor(lon - dLon); b <= Math.floor(lon + dLon); b++) out.push(a + '_' + b);
+    return out;
+  }
+  // True when the circle's bounding box reaches outside every covered bounding box.
+  function circleLeavesCover(lat, lon, radiusMi, covered) {
+    var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180));
+    var pts = [[lat + dLat, lon], [lat - dLat, lon], [lat, lon + dLon], [lat, lon - dLon]];
+    return pts.some(function (p) { return !(covered || []).some(function (c) { var b = c.bbox; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; }); });
+  }
   function chunk(a, n) { var out = []; for (var i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; }
 
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
@@ -268,6 +281,6 @@
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
-    evaluate: evaluate, chunk: chunk };
+    evaluate: evaluate, chunk: chunk, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailArea;
 })(typeof window !== 'undefined' ? window : globalThis);
