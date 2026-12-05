@@ -206,7 +206,7 @@ Tested live on 2026-12-05 from a real browser (Chromium-based, page origin https
 - Zippopotam.us, Open-Meteo forecast (single and multi-location), Open-Meteo elevation, USDA Soil Data Access (including the multi-point query), and SoilGrids all accepted cross-origin requests and returned the data the parsers expect. The detail view loaded live weather, soil survey, SoilGrids and terrain for DuPont with no manual steps.
 - Overpass: worked twice early in the session (maps.mail.ru answered the 60-mile query in 15 s), then all four servers failed for the rest of the session (502 "at capacity", 504, and mirrors answering with database errors). The page's fallback and error messages behaved as designed, but a full live zip search through Overpass did not complete that day. That is why the trail index was added.
 
-Not yet tested live: the trail index workflow's first run on GitHub (pending at the time of writing; see the pull request), the page on GitHub Pages, and phones.
+The trail index workflow ran successfully on GitHub on 2026-12-05 (33,126 ways in 76 tiles, 5.1 MB, for NC, SC, GA, TN, VA). A full live zip search for 28712 then ran in a real browser using that index: 91 trails, weather for 17 areas, soil survey texture for 90 of 91 trails, terrain for all 91, in about 15 seconds. Not yet tested: the page on GitHub Pages itself, and phones.
 
 ## Better trail sources
 
