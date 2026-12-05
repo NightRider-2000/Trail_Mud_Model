@@ -1,2 +1,221 @@
-# Trail_Mud_Model
-Identify if trails are available to ride considering weather history and forecast
+# Trail Mud Model
+
+A single web page that estimates when mountain bike trails are dry enough to ride without rutting them. Enter a US zip code and it finds mountain bike trails rated green or harder within 60 miles, pulls past and forecast weather, the USDA soil survey and terrain slope for each trail, and runs a soil water model to say how wet the tread is now and when it should be ready.
+
+It is a heuristic model checked against published wait-time rules of thumb. It is **not** a measurement of any real trail, and its typical miss is about a factor of 1.6 (see [Accuracy and known failures](#accuracy-and-known-failures)).
+
+- Page: `dist/index.html` (one self-contained file). Hosted with GitHub Pages once Pages is turned on for this repository (see [Hosting](#hosting)).
+- Run it automatically for a zip code: add `?zip=28712` to the address. The page also remembers the last zip code you searched.
+
+## Contents
+
+1. [How to use it](#how-to-use-it)
+2. [What happens when you search](#what-happens-when-you-search)
+3. [Data sources and how often they update](#data-sources-and-how-often-they-update)
+4. [Trail ratings and coverage](#trail-ratings-and-coverage)
+5. [The model](#the-model)
+6. [Topography](#topography)
+7. [Accuracy and known failures](#accuracy-and-known-failures)
+8. [Request limits and caching](#request-limits-and-caching)
+9. [Files](#files)
+10. [Building and testing](#building-and-testing)
+11. [Hosting](#hosting)
+12. [What was tested and what was not](#what-was-tested-and-what-was-not)
+13. [Better trail sources](#better-trail-sources)
+14. [License](#license)
+
+## How to use it
+
+1. Type a 5-digit zip code and press **Find trails**. Options: distance (15, 30 or 60 miles), the easiest rating to show (default green), tree cover (one setting for every trail, because no public source gives canopy per trail), and whether to include unrated bike trails and unnamed segments.
+2. The status list shows each data source as it loads, with the time it was fetched. A red dot means that source failed, with the reason.
+3. The table lists every trail found, nearest first. Click a column heading to sort (for example by **Plan on** to see what dries first). Columns:
+   - **Now**: model damage risk at the current hour (low below 0.25, moderate to 0.6, high above, or frozen / thawing).
+   - **Plan on**: the later of the model's low-risk time and the early end of the rule-of-thumb window. Under it, the model time and the rule time separately.
+   - **Rain, last 2 days / Next 2 days**: inches from Open-Meteo. Past rain is a weather-model estimate for the grid cell, not a rain gauge.
+   - **Soil**: texture from the USDA soil survey at the trail point (dominant soil component, top horizon), or "assumed loam" when the survey has no data there.
+   - **Terrain**: gentle, rolling, hilly or steep, with slope percent and the direction the ground faces.
+4. **Details** loads a trail into the full model view below the table: verdict, hour-by-hour chart, the 14-day weather table (editable, so you can override past rain with a gauge reading), soil survey and SoilGrids side by side, and terrain. The nearest trail is loaded there automatically after each search.
+5. The **Place, weather and soil** box also works without a zip code: pick one of the five starter networks or type coordinates, and it fetches the same live data for that point. If a fetch fails, a manual paste fallback opens.
+
+## What happens when you search
+
+```
+zip code ──> Zippopotam.us ──> latitude, longitude
+                                   │
+trail index (data/trails, weekly) ─┤── falls back to live OpenStreetMap Overpass servers
+                                   ▼
+                     trail segments with ratings
+                                   │  group by name, split clusters > 3 km apart,
+                                   │  drop bikes-not-allowed, filter by rating and distance
+                                   ▼
+                     trails (one evaluation point each)
+          ┌────────────────────────┼─────────────────────────┐
+          ▼                        ▼                         ▼
+ Open-Meteo forecast       USDA Soil Data Access      Open-Meteo elevation
+ 7 past + 7 forecast days  soil texture per point     5 points per trail, 100 m apart
+ one call per 50 areas     one query per 40 points    one call per 20 trails
+ (areas = 0.1° cells)
+          └────────────────────────┼─────────────────────────┘
+                                   ▼
+                  model run per trail (hourly, 14 days)
+                                   ▼
+                     table + detail view + chart
+```
+
+Details:
+
+- **Zip code to location.** `https://api.zippopotam.us/us/<zip>` returns the zip code's center point.
+- **Trails.** First the page reads `data/trails/index.json`, a trail index that a GitHub Action rebuilds every Monday from OpenStreetMap extracts (see [Request limits and caching](#request-limits-and-caching)). If the zip code is outside the indexed states, or the index cannot be read (for example when the page is opened as a local file), it asks the public Overpass servers directly, trying four in turn (overpass-api.de, maps.mail.ru, overpass.private.coffee, overpass.kumi.systems) and then all four once more after 4 seconds.
+- **Grouping.** OpenStreetMap stores a trail as many short segments ("ways"). Segments with the same name are joined; same-named segments more than 3 km apart become separate trails (marked "section 2" and so on). Segments tagged `bicycle=no`, `mtb=no`, `access=no` or `private`, and footways without explicit bike access, are dropped. A trail's rating is the hardest rating on any of its segments; the table shows a range when segments differ ("Blue to black").
+- **Evaluation point.** Each trail is evaluated at the segment center closest to the middle of all its segments. Long trails get one answer for their whole length.
+- **Weather areas.** Trails are grouped into 0.1-degree cells (about 11 km north-south, 9 km east-west at 35° N). Every trail in a cell uses the weather at the cell center. Open-Meteo's own model grid is about 3 to 11 km in the US, so this costs little accuracy and cuts the number of locations by 5 to 10 times.
+- **Model run.** The page builds 14 days (7 past, 7 forecast) of daily highs, lows, rain, rain hours, humidity, cloud and wind, starts the soil at "typical for this climate" 7 days ago, and runs the hourly model to the end of the forecast. The 7 past days let real rain set the starting wetness instead of a guess.
+
+## Data sources and how often they update
+
+| What | Source | Update frequency (source confidence) | Notes |
+|---|---|---|---|
+| Zip code location | [Zippopotam.us](https://www.zippopotam.us/) | Static postal data; rarely changes (medium) | Free, no key. Returns one center point per zip code. |
+| Trails and ratings | [OpenStreetMap](https://www.openstreetmap.org/) | Edits appear on Overpass within minutes (high). The trail index here is rebuilt weekly from [Geofabrik](https://download.geofabrik.de/) extracts, which Geofabrik refreshes daily (high) | Volunteer-mapped. See [coverage](#trail-ratings-and-coverage). |
+| Past and forecast weather | [Open-Meteo forecast API](https://open-meteo.com/en/docs) | Open-Meteo states its US models (NOAA GFS and HRRR among them) update hourly to every few hours (medium-high) | `past_days=7` values are the weather model's own recent estimates, not rain-gauge readings. Free for non-commercial use, no key. |
+| Soil texture (default) | [USDA Soil Data Access](https://sdmdataaccess.sc.egov.usda.gov/) (the national soil survey database) | NRCS refreshes official soil survey data once a year (the Annual Soils Refresh, usually early autumn) (medium-high) | Mapped from field survey work; the better source. |
+| Soil texture (second opinion) | [ISRIC SoilGrids](https://www.isric.org/explore/soilgrids) | Static model release (SoilGrids 2.0, 2020); not updated regularly (medium) | Computer-made 250 m world map. Only used in the detail view, and shown next to the survey, because the service is labeled beta and is rate-limited. |
+| Elevation and slope | [Open-Meteo elevation API](https://open-meteo.com/en/docs/elevation-api) (Copernicus 90 m elevation model) | Static terrain data (high) | Used for slope, the direction the ground faces, and elevation. |
+
+For DuPont State Recreational Forest (35.2, -82.6), the soil survey gives Ashe sandy loam (70% sand, 14% clay, somewhat excessively drained) and SoilGrids gives sandy clay loam (46% sand, 29% clay). The page shows that disagreement instead of hiding it, and uses the survey.
+
+## Trail ratings and coverage
+
+Ratings come from two OpenStreetMap tags:
+
+| Tag | Meaning | Used as |
+|---|---|---|
+| `mtb:scale:imba` | The green-blue-black system. 0 easiest (white), 1 green, 2 blue, 3 black, 4 double black | Taken as is. Preferred when both tags exist. |
+| `mtb:scale` | European technical scale S0 to S6 (technical difficulty only, not fitness or exposure) | Converted by this page: S0 green, S1 blue, S2 black, S3 and up double black. **This conversion is my approximation** (answer confidence: low-medium). |
+
+Coverage is the weakest part of the page:
+
+- Within 60 miles of Brevard NC on 2026-12-05, OpenStreetMap had about 235 rated segments (96 trail names) out of about 2,100 bike-allowed paths. So most mapped trails have no rating and are hidden unless you tick "Include bike trails with no rating". Unrated trails included that way are limited to paths tagged `mtb=yes/designated` or `bicycle=designated`.
+- Whole trail systems can be missing or only partly rated. Examples seen in that search: Paris Mountain State Park is rated with the technical scale only; Bent Creek is rated with the green-blue-black tag.
+- Forest roads and tracks that mappers rated (for example Headwater Road in Pisgah) appear and are labeled "forest road or track".
+- Trail closures are not in any of this data. Check the land manager.
+
+Improving OpenStreetMap ratings for your local trails directly improves this page: add `mtb:scale:imba` to trails at [openstreetmap.org](https://www.openstreetmap.org/).
+
+## The model
+
+Unchanged from the handoff version (`src/model.js`); the fitted constants were not touched.
+
+- **Soil.** Five layers, 25, 25, 50, 100 and 200 mm thick, hourly steps. Water drains downward at K = Ksat × Se^n (Clapp-Hornberger), with saturated conductivity Ksat from Rawls texture averages. Compacted tread conducts at 25% of the undisturbed rate (fitted).
+- **Evaporation.** FAO-56 Penman-Monteith daily reference evaporation, spread over daylight hours, with canopy shade, wind shelter and slope-direction multipliers. The code reproduces FAO-56 Example 18 (3.88 mm/day) to within 0.01. The canopy, wind-shelter and slope multipliers are my estimates, not from FAO.
+- **Risk.** 0 to 1, from relative saturation of the top 5 cm and top 20 cm. "Low risk" means below 0.25 for three hours in a row.
+- **Freeze and thaw.** Frozen surface and base is rideable. Thaw over a frozen base sets risk to 1 and holds it 18 hours. Those thresholds are my choice (assumption).
+- **Rock slab mode.** For trails tagged with a rock surface: a 2 cm film that sheds water in about 2 hours. It ignores moss, lichen and frost slickness.
+- **Rules of thumb.** For each rain event above 0.25 in, the page also shows the published wait window: 24 to 48 hours per inch for sandy or granitic soil, 48 to 96 for finer soil.
+- **Soil mapping.** Survey sand and clay percent go through the USDA texture triangle to one of seven model presets (sandy loam uses the DuPont preset, sandy clay loam its own, and so on).
+- **Inputs that are assumptions** (labeled in the page): tree cover (one setting for all trails), "typical" starting wetness 7 days back, free-draining subsoil, rain timing within each day (centered on midday, from the daily rain-hours value), and defaults for any missing cloud, humidity or wind value.
+
+## Topography
+
+Each trail point gets five elevations from the Open-Meteo elevation API: the point and points 100 m north, east, south and west. From those the page computes:
+
+- **Slope** (percent and degrees) and **the direction the ground faces** (downhill direction). Slopes under 4° count as flat.
+- **Hilliness label**: gentle under 5%, rolling 5 to 15%, hilly 15 to 30%, steep above 30%.
+
+How it is used: the facing direction sets the model's slope direction (south, east/west, north or flat), and the slope angle (capped at 35°) replaces the old fixed 12° in the sun-on-slope calculation. So a north-facing slope gets less sun and dries slower, a south-facing one faster.
+
+What it does **not** do: the model does not move water downhill. Steep trails shed surface water faster and valley bottoms collect it, and neither effect is modeled. Confidence in the topography adjustment: medium for the direction and slope numbers (90 m terrain data smooths small features; a trail on a side-cut may face differently from the hillside); low for how much it changes the drying time, because the sun multiplier itself is an assumption.
+
+## Accuracy and known failures
+
+The model was fitted to nine rule-of-thumb wait times (five trace to a stated guideline, four are interpolations), so agreement with them is a fit, not a test. No measured trail data was used.
+
+| Case | Rule (h) | Model (h) |
+|---|---|---|
+| Sandy loam, summer, 0.5 in | 24 | 28 |
+| Loamy sand, summer, 0.5 in | 24 | 26 |
+| Sandy loam, summer, 1 in | 36 | 37 to 38 |
+| Sandy loam, winter, 1 in | 48 | 74 |
+| Sandy loam, winter, 0.5 in | 36 | 72 |
+| Loam, summer, 0.5 in | 36 | 44 |
+| Clay loam, summer, 0.5 in | 48 | 27 |
+| Clay, summer, 0.5 in | 60 | 21 |
+| Sandy loam, summer, 3 in | 72 | 38 |
+
+Typical miss: about a factor of 1.6. Known failures:
+
+- Winter drying runs 1.5 to 2 times too slow.
+- Clay dries far too fast.
+- Any rain above about 1 in gives about the same answer.
+- Rock slab mode ignores moss, lichen and frost.
+- Past rain is a weather-model estimate. Mountain thunderstorms can be badly placed by a model; override with a gauge reading in the day table if you have one.
+
+The "sandy loam, summer, 1 in" row prints 37 in `tests/tune.js` and 38 in the page; the cause was not investigated (from the handoff).
+
+The best way to improve accuracy is data: a soil-moisture probe 5 to 10 cm deep in a trail tread, logged against rain.
+
+## Request limits and caching
+
+- **Trail index.** `.github/workflows/trail-index.yml` runs every Monday (and on demand). It downloads Geofabrik extracts for the states in its `STATES` list (now North Carolina, South Carolina, Georgia, Tennessee, Virginia), keeps only mountain-bike-relevant ways with `osmium`, and writes 1-degree tiles to `data/trails/`. The page reads only the tiles its search circle touches. This keeps the page working when the public Overpass servers are overloaded, which they were for most of 2026-12-05, and keeps load off those volunteer servers. To cover more of the country, add Geofabrik state names to `STATES`. Limitation: coverage is checked with each state's bounding box, so near a border with an unlisted state some trails can be missing without warning.
+- **Browser cache.** Responses are kept in the browser's local storage: zip codes 30 days, trail lists 1 day, soil 30 days, elevation 90 days, SoilGrids 30 days, weather 1 hour. **Refresh weather and soil** clears the cache.
+- **Batching.** One weather call per 50 areas, one soil query per 40 points, one elevation call per 20 trails. A 60-mile search near Brevard with rated trails only is about 1 trail request, 2 to 3 weather calls, 2 to 3 soil queries and 5 elevation calls.
+- **Cap.** At most 300 trails (nearest first) are evaluated.
+- Open-Meteo's free tier is for non-commercial use with a daily call limit (10,000 a day as I recall its terms; source confidence medium). Overpass asks heavy users to stay well under about 10,000 queries a day (source confidence medium). One search here is about a dozen calls in total.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `src/model.js` | The physics (`TrailModel`): soil presets, fitted constants, hourly simulation. |
+| `src/app_logic.js` | Page logic without screen code (`TrailApp`): scenario building, verdicts, rules of thumb, starter networks, Open-Meteo and SoilGrids parsers. |
+| `src/area.js` | Trail search and batch evaluation (`TrailArea`): zip parsing, Overpass query and parsing, difficulty mapping, grouping, weather cells, soil survey query and parsing, terrain math, per-trail model run. No network calls. |
+| `src/live.js` | Network side (`TrailLive`): fetch with timeouts, local-storage cache, trail index and Overpass fallback, the full search pipeline. |
+| `src/template.html` | The page: styles, markup, chart, event handlers. |
+| `build.js` | Inlines the four scripts into the template and writes `dist/index.html`. |
+| `dist/index.html` | The built page. Commit it after `node build.js`. |
+| `data/trails/` | Trail index written by the weekly GitHub Action. |
+| `scripts/build_trail_index.js` | Turns `osmium` output into the trail index. |
+| `tests/` | Node tests, browser tests, calibration script, and `fixtures/` (real responses; see `tests/fixtures/README.md`). |
+| `docs/research-notes.md` | Research notes from the original chat: calibration, evidence and confidence levels. |
+| `reference/paste-version-as-published.html` | The earlier paste-in version, for comparison. |
+| `CLAUDE.md` | Brief for Claude Code sessions working on this repository. |
+
+## Building and testing
+
+Needs Node 18 or newer. No packages are needed for the page or the Node tests; the browser tests need Playwright (`npm i playwright`, then `npx playwright install chromium`).
+
+```sh
+node build.js                 # writes dist/index.html
+node tests/test_et0.js        # FAO-56 check: ET0 3.87 to 3.88
+node tests/test_logic.js      # verdict and calibration rows
+node tests/tune.js            # calibration table
+node tests/test_area.js       # zip, trails, weather, soil, terrain parsing and a full trail run, on real responses
+node tests/browser_test.js    # page in Chromium with every request answered from fixtures, including outages
+```
+
+The browser tests check: a full automatic `?zip=` run; sorting and the Details button; the cache (a second search makes no requests); fallback from a busy Overpass server to the next; every service failing (clear messages, paste fallback opens and works); the trail index being used instead of Overpass when served next to the page; and a bad zip code.
+
+## Hosting
+
+The page is one file and works on any static host. With GitHub Pages: repository **Settings → Pages → Build and deployment → Deploy from a branch → `main` / root**. The page is then at `https://nightrider-2000.github.io/Trail_Mud_Model/dist/` and the trail index at `.../data/trails/`. Opened as a local file, everything except the trail index works (browsers block a local page from reading other local files), so trails come from the live Overpass servers.
+
+## What was tested and what was not
+
+Tested live on 2026-12-05 from a real browser (Chromium-based, page origin https://example.com), using the built page:
+
+- Zippopotam.us, Open-Meteo forecast (single and multi-location), Open-Meteo elevation, USDA Soil Data Access (including the multi-point query), and SoilGrids all accepted cross-origin requests and returned the data the parsers expect. The detail view loaded live weather, soil survey, SoilGrids and terrain for DuPont with no manual steps.
+- Overpass: worked twice early in the session (maps.mail.ru answered the 60-mile query in 15 s), then all four servers failed for the rest of the session (502 "at capacity", 504, and mirrors answering with database errors). The page's fallback and error messages behaved as designed, but a full live zip search through Overpass did not complete that day. That is why the trail index was added.
+
+Not yet tested live: the trail index workflow's first run on GitHub (pending at the time of writing; see the pull request), the page on GitHub Pages, and phones.
+
+## Better trail sources
+
+OpenStreetMap is the only free, keyless, browser-callable trail source found. Others, for comparison (source confidence medium; not tested):
+
+- **Trailforks** has much better US coverage and ratings, but its API needs an approved app key and its terms restrict reuse, so it cannot be called from a public static page.
+- **MTB Project** (REI/onX) has had a developer data page in the past; whether it still issues keys to new developers was not confirmed (low confidence). Even with a key, a key cannot be kept secret in a public static page.
+- Land managers (state parks, the US Forest Service) publish trail maps, but not as a common machine-readable feed with difficulty ratings.
+
+## License
+
+Code: PolyForm Noncommercial 1.0.0, see `LICENSE.md`. OpenStreetMap data is © OpenStreetMap contributors under the Open Database License. Weather data by Open-Meteo (CC BY 4.0). Soil data from the USDA Natural Resources Conservation Service and ISRIC SoilGrids (CC BY 4.0).

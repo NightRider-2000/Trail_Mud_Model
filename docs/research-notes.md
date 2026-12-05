@@ -1,5 +1,7 @@
 # DuPont wet-trail damage model: research notes (written 2026-12-05)
 
+> Second session (2026-12-05): live fetches are now built in. Open-Meteo, Soil Data Access, SoilGrids and the elevation service were confirmed to accept browser requests, and the Open-Meteo daily variable names were confirmed against a real response. See README.md "What was tested and what was not".
+
 Copied from the Random Bike Stuff project doc. Everything here was written by Claude in a chat session on 2026-12-05. Source confidence is stated per item; most of it is medium-low because the underlying wait-time rules are trail-club and forum folklore, not measurements.
 
 Question that started it: can Sam ride DuPont State Recreational Forest within 12 hours of 1.2 in of rain, including Big Rock.
