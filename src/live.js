@@ -264,7 +264,8 @@
       var pts = res.trails.map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
       step('weather', 'run', 'Getting past 7 days and next 7 days of weather for ' + cells.length + ' areas from Open-Meteo…');
       step('soil', 'run', 'Looking up the USDA soil survey at ' + pts.length + ' trail points…');
-      step('terrain', 'run', 'Getting elevation around ' + pts.length + ' trail points…');
+      var needTer = res.trails.filter(function (t) { return !t.terrain; }).map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
+      step('terrain', 'run', 'Getting elevation around ' + needTer.length + ' trail points…');
       var pw = weather(cells).then(function (locs) {
         var byCell = {}; cells.forEach(function (c, i) { byCell[c.key] = locs[i]; });
         res.wx = byCell;
@@ -275,9 +276,12 @@
         res.soil = s; var n = Object.keys(s).filter(function (k) { return s[k]; }).length;
         step('soil', n ? 'ok' : 'warn', 'USDA soil survey texture for ' + n + ' of ' + pts.length + ' trails' + (n < pts.length ? '; the rest use an assumed loam' : '') + '.');
       }, function (e) { res.soil = {}; step('soil', 'warn', 'Soil survey failed (' + e.message + '). All trails use an assumed loam.'); });
-      var pt = terrain(pts).then(function (t) {
-        res.terrain = t; step('terrain', 'ok', 'Slope and facing direction for ' + Object.keys(t).length + ' trails from the Open-Meteo elevation service (Copernicus 90 m elevation model).');
-      }, function (e) { res.terrain = {}; step('terrain', 'warn', 'Elevation failed (' + e.message + '). Trails are treated as flat.'); });
+      var pre = res.trails.length - needTer.length;
+      var pt = terrain(needTer).then(function (t) {
+        res.terrain = t;
+        res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; });
+        step('terrain', 'ok', 'Slope and facing direction for ' + Object.keys(res.terrain).length + ' trails (' + (pre ? pre + ' from the trail index' + (needTer.length ? ', ' : '') : '') + (needTer.length ? needTer.length + ' from the Open-Meteo elevation service' : '') + '; Copernicus 90 m elevation model).');
+      }, function (e) { res.terrain = {}; res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; }); step('terrain', 'warn', 'Elevation failed (' + e.message + '). Trails are treated as flat.'); });
       return Promise.all([pw, ps, pt]).then(function () {
         res.trails.forEach(function (t) {
           var wx = res.wx[t.cell];

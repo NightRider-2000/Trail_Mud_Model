@@ -1000,7 +1000,8 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       }
     }
     if (!c && e.lat != null) c = { lat: e.lat, lon: e.lon };
-    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len, pts: pts };
+    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len, pts: pts,
+      up: e.up != null ? e.up : null, down: e.down != null ? e.down : null, el5: e.el5 || null };
   }
   function bikeAllowed(t) {
     if (t.bicycle === 'no' || t.mtb === 'no' || t.access === 'no' || t.access === 'private' || t.bicycle === 'private') return false;
@@ -1029,7 +1030,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       var hit = null;
       for (var i = 0; i < list.length; i++) if (distKm(list[i].seed.lat, list[i].seed.lon, c.lat, c.lon) < 3) { hit = list[i]; break; }
       if (!hit) { hit = { seed: c, ways: [] }; list.push(hit); }
-      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len, pts: e.pts || null });
+      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len, pts: e.pts || null, up: e.up, down: e.down, el5: e.el5 });
     });
     var trails = [];
     order.forEach(function (key) {
@@ -1053,6 +1054,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
           lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
           ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
           lengthMi: lenKnown ? lenM / (MI_KM * 1000) : null, lengthPartial: lenKnown > 0 && lenKnown < w.length,
+          climb: preClimb(w), terrain: rep.el5 ? terrainFrom(rep.el5, 100) : null,
           paths: thinPaths(w.map(function (x) { return x.pts; }).filter(function (p) { return p && p.length > 1; }), 50),
           slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
         });
@@ -1204,6 +1206,12 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180));
     var pts = [[lat + dLat, lon], [lat - dLat, lon], [lat, lon + dLon], [lat, lon - dLon]];
     return pts.some(function (p) { return !(covered || []).some(function (c) { var b = c.bbox; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; }); });
+  }
+  // Elevation gain already in the trail index (up/down per segment). Null unless every segment has it.
+  function preClimb(ways) {
+    var up = 0, down = 0;
+    for (var i = 0; i < ways.length; i++) { if (ways[i].up == null || ways[i].down == null) return null; up += ways[i].up; down += ways[i].down; }
+    return { up: up, down: down, climbFt: Math.max(up, down) * 3.28084, src: 'index' };
   }
   // Keep at most `max` sample points for a trail by taking every k-th point of each path (ends kept).
   function thinPaths(paths, max) {
@@ -1505,7 +1513,8 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       var pts = res.trails.map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
       step('weather', 'run', 'Getting past 7 days and next 7 days of weather for ' + cells.length + ' areas from Open-Meteo…');
       step('soil', 'run', 'Looking up the USDA soil survey at ' + pts.length + ' trail points…');
-      step('terrain', 'run', 'Getting elevation around ' + pts.length + ' trail points…');
+      var needTer = res.trails.filter(function (t) { return !t.terrain; }).map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
+      step('terrain', 'run', 'Getting elevation around ' + needTer.length + ' trail points…');
       var pw = weather(cells).then(function (locs) {
         var byCell = {}; cells.forEach(function (c, i) { byCell[c.key] = locs[i]; });
         res.wx = byCell;
@@ -1516,9 +1525,12 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
         res.soil = s; var n = Object.keys(s).filter(function (k) { return s[k]; }).length;
         step('soil', n ? 'ok' : 'warn', 'USDA soil survey texture for ' + n + ' of ' + pts.length + ' trails' + (n < pts.length ? '; the rest use an assumed loam' : '') + '.');
       }, function (e) { res.soil = {}; step('soil', 'warn', 'Soil survey failed (' + e.message + '). All trails use an assumed loam.'); });
-      var pt = terrain(pts).then(function (t) {
-        res.terrain = t; step('terrain', 'ok', 'Slope and facing direction for ' + Object.keys(t).length + ' trails from the Open-Meteo elevation service (Copernicus 90 m elevation model).');
-      }, function (e) { res.terrain = {}; step('terrain', 'warn', 'Elevation failed (' + e.message + '). Trails are treated as flat.'); });
+      var pre = res.trails.length - needTer.length;
+      var pt = terrain(needTer).then(function (t) {
+        res.terrain = t;
+        res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; });
+        step('terrain', 'ok', 'Slope and facing direction for ' + Object.keys(res.terrain).length + ' trails (' + (pre ? pre + ' from the trail index' + (needTer.length ? ', ' : '') : '') + (needTer.length ? needTer.length + ' from the Open-Meteo elevation service' : '') + '; Copernicus 90 m elevation model).');
+      }, function (e) { res.terrain = {}; res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; }); step('terrain', 'warn', 'Elevation failed (' + e.message + '). Trails are treated as flat.'); });
       return Promise.all([pw, ps, pt]).then(function () {
         res.trails.forEach(function (t) {
           var wx = res.wx[t.cell];
@@ -1786,7 +1798,7 @@ function renderArea(){
     var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
     var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
     return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
-      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown')+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
+      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.climbSkipped ? 'not looked up' : (t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown'))+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
@@ -1829,7 +1841,12 @@ function findTrails(){
       if(d.noBikes) notes.push(d.noBikes + ' segments closed to bikes');
       if(notes.length) $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="ok">Left out: ' + esc(notes.join(', ')) + '.</li>');
       var applyClimb = function(c, state){ res.trails.forEach(function(t){ if(c[t.id]) t.climb = c[t.id]; }); res.climbWait = state === 'waiting'; if(area === res) renderArea(); };
-      L.climb(res.trails, applyClimb).then(function(c){ applyClimb(c); },
+      // Elevation gain comes with the trail index. Only trails without it (live-server results) are looked up here,
+      // nearest 15 first, because the elevation service allows only a few hundred points a minute.
+      var needClimb = res.trails.filter(function(t){ return !t.climb && t.paths && t.paths.length; });
+      needClimb = needClimb.filter(passesFilter).concat(needClimb.filter(function(t){ return !passesFilter(t); })); // trails on screen first
+      needClimb.slice(15).forEach(function(t){ t.climbSkipped = true; });
+      L.climb(needClimb.slice(0, 15), applyClimb).then(function(c){ applyClimb(c); },
         function(e){ res.climbErr = e.message; if(area === res){ renderArea(); $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="warn">Elevation gain failed: ' + esc(e.message) + '</li>'); } });
       if(!st.fromArea){ var first = res.trails.filter(function(t){return t.run && passesFilter(t);})[0]; if(first){ st.fromArea = true; showTrailQuiet(first); } }
     }

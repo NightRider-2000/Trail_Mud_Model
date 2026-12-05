@@ -132,7 +132,7 @@ async function open(browser, mode, url) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
     fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
-    els.forEach((e, i) => { e.len = 400 * (i + 1); e.pts = [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon], [e.center.lat + 0.002, e.center.lon]]; const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
+    els.forEach((e, i) => { e.len = 400 * (i + 1); e.up = 10 * i; e.down = 5 * i; e.el5 = [789, 787, 780, 795, 803]; const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
     // Town points: real coordinates of town centers (approximate, rounded), state as in the index format.
     const places = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }, { name: 'Travelers Rest', st: 'SC', kind: 'city', lat: 34.9676, lon: -82.4434 },
@@ -184,10 +184,11 @@ async function open(browser, mode, url) {
     assert(towns.includes('Brevard, NC') && towns.includes('Travelers Rest, SC'), towns.join('|'));
     assert(/near (Brevard|Asheville|Travelers Rest), (NC|SC)/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
     ok('town and state column from the index');
-    // Elevation gain: mock elevations cycle 789, 787, 780, 795, 803, so each 3-point path gets a known climb.
-    await pg.waitForFunction(() => !/loading/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
+    // Elevation gain and terrain come from the index (up/down/el5), so no elevation calls are needed.
     const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
     assert(climbs.every(x => / ft$/.test(x)), climbs.join('|'));
+    assert.strictEqual(log.filter(u => u.includes('/v1/elevation')).length, 1, 'only the detail view asks for elevation: ' + log.filter(u => u.includes('/v1/elevation')).length);
+    assert(/19 trails \(19 from the trail index; Copernicus/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
     await pg.fill('#climbMin', '1000000');
     assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 0);
     assert(/No trails match the filters/.test(await pg.innerText('#areaSummary')));
@@ -219,7 +220,7 @@ async function open(browser, mode, url) {
     // Serve the page with a trail index that has sample points, so climb calls happen.
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'twm-'));
     fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
-    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements.map(e => Object.assign(e, { len: 800, pts: [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon]] })), tiles = {};
+    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements.map(e => Object.assign(e, { len: 2000, pts: [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon]] })), tiles = {};
     els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
     const counts = {}; Object.keys(tiles).forEach(k => { counts[k] = tiles[k].length; fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: [] })); });
@@ -232,8 +233,10 @@ async function open(browser, mode, url) {
     await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
     assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
     const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
-    assert(limited >= 2 && climbs.every(x => / ft$/.test(x)), limited + ' ' + climbs.join('|'));
-    ok('elevation rate limit: waits and retries, then fills every row');
+    assert(limited >= 2, 'limit hit ' + limited);
+    assert.strictEqual(climbs.filter(x => / ft$/.test(x)).length, 15, climbs.join('|'));
+    assert.strictEqual(climbs.filter(x => /not looked up/.test(x)).length, 3);
+    ok('trails without index elevation: nearest 15 looked up, waits and retries on the rate limit');
     await pg.close(); srv.close();
   }
 

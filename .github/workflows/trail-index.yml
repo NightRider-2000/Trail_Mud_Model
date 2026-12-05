@@ -8,6 +8,7 @@ on:
   push:
     paths:
       - 'scripts/build_trail_index.js'
+      - 'scripts/add_elevation.py'
       - '.github/workflows/trail-index.yml'
 permissions:
   contents: write
@@ -37,6 +38,10 @@ jobs:
             ARGS="$ARGS $s:/tmp/osm/$s.geojsonseq"
           done
           node scripts/build_trail_index.js data/trails $ARGS
+      - name: Add elevation gain and terrain from the Copernicus 90 m elevation model
+        run: |
+          pip install --quiet rasterio numpy
+          python scripts/add_elevation.py data/trails
       - name: Commit the index
         run: |
           git config user.name "trail-index bot"

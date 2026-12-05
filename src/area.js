@@ -126,7 +126,8 @@
       }
     }
     if (!c && e.lat != null) c = { lat: e.lat, lon: e.lon };
-    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len, pts: pts };
+    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len, pts: pts,
+      up: e.up != null ? e.up : null, down: e.down != null ? e.down : null, el5: e.el5 || null };
   }
   function bikeAllowed(t) {
     if (t.bicycle === 'no' || t.mtb === 'no' || t.access === 'no' || t.access === 'private' || t.bicycle === 'private') return false;
@@ -155,7 +156,7 @@
       var hit = null;
       for (var i = 0; i < list.length; i++) if (distKm(list[i].seed.lat, list[i].seed.lon, c.lat, c.lon) < 3) { hit = list[i]; break; }
       if (!hit) { hit = { seed: c, ways: [] }; list.push(hit); }
-      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len, pts: e.pts || null });
+      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len, pts: e.pts || null, up: e.up, down: e.down, el5: e.el5 });
     });
     var trails = [];
     order.forEach(function (key) {
@@ -179,6 +180,7 @@
           lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
           ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
           lengthMi: lenKnown ? lenM / (MI_KM * 1000) : null, lengthPartial: lenKnown > 0 && lenKnown < w.length,
+          climb: preClimb(w), terrain: rep.el5 ? terrainFrom(rep.el5, 100) : null,
           paths: thinPaths(w.map(function (x) { return x.pts; }).filter(function (p) { return p && p.length > 1; }), 50),
           slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
         });
@@ -330,6 +332,12 @@
     var dLat = radiusMi * MI_KM / 111.32, dLon = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180));
     var pts = [[lat + dLat, lon], [lat - dLat, lon], [lat, lon + dLon], [lat, lon - dLon]];
     return pts.some(function (p) { return !(covered || []).some(function (c) { var b = c.bbox; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; }); });
+  }
+  // Elevation gain already in the trail index (up/down per segment). Null unless every segment has it.
+  function preClimb(ways) {
+    var up = 0, down = 0;
+    for (var i = 0; i < ways.length; i++) { if (ways[i].up == null || ways[i].down == null) return null; up += ways[i].up; down += ways[i].down; }
+    return { up: up, down: down, climbFt: Math.max(up, down) * 3.28084, src: 'index' };
   }
   // Keep at most `max` sample points for a trail by taking every k-th point of each path (ends kept).
   function thinPaths(paths, max) {
