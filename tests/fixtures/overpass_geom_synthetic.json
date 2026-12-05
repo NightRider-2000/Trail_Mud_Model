@@ -1,0 +1,4 @@
+{"version":0.6,"generator":"SYNTHETIC: hand-written in the documented Overpass 'out geom' shape, because no Overpass server answered on 2026-12-05 afternoon. Replace with a real capture.","elements":[
+{"type":"way","id":1,"bounds":{"minlat":35.2,"minlon":-82.61,"maxlat":35.21,"maxlon":-82.6},"geometry":[{"lat":35.2,"lon":-82.6},{"lat":35.21,"lon":-82.61}],"tags":{"name":"Test Trail","highway":"path","mtb:scale:imba":"2"}},
+{"type":"way","id":2,"geometry":[{"lat":35.21,"lon":-82.61},{"lat":35.22,"lon":-82.61}],"tags":{"name":"Test Trail","highway":"path","mtb:scale:imba":"3"}},
+{"type":"way","id":3,"center":{"lat":35.3,"lon":-82.7},"tags":{"name":"No Geometry","highway":"path","mtb:scale:imba":"1"}}]}

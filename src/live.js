@@ -69,7 +69,7 @@
       if (!inside.length) throw new Error('this zip code is outside the states in the trail index');
       var need = T.tilesFor(lat, lon, radiusMi).filter(function (k) { return ix.tiles && ix.tiles[k]; });
       return Promise.all(need.map(function (k) {
-        return fetchText(INDEX_BASE + k + '.json', null, 15000).then(function (t) { if (!t.ok) throw new Error('tile ' + k + ' HTTP ' + t.status); return JSON.parse(t.text).elements; });
+        return fetchText(INDEX_BASE + k + '.json', null, 15000).then(function (t) { if (!t.ok) throw new Error('tile ' + k + ' HTTP ' + t.status); return JSON.parse(t.text).elements.map(T.slimElement); });
       })).then(function (parts) {
         var els = [].concat.apply([], parts);
         var edge = T.circleLeavesCover(lat, lon, radiusMi, ix.covered);
@@ -102,8 +102,7 @@
       return fetchText(servers[i], { method: 'POST', body: body }, 60000).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         var p = T.parseOverpass(r.text);
-        var slim = p.elements.map(function (e) { return { type: e.type, id: e.id, center: e.center, tags: e.tags }; });
-        var v = { elements: slim, osmBase: p.osmBase, server: host(servers[i]) };
+        var v = { elements: p.elements, osmBase: p.osmBase, server: host(servers[i]) };
         cacheSet(key, v); return v;
       }).catch(function (e) { errors.push(host(servers[i]) + ': ' + e.message); return attempt(i + 1, round); });
     }

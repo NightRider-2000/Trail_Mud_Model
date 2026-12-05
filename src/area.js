@@ -59,11 +59,10 @@
     var a = '(around:' + Math.round(radiusMi * MI_KM * 1000) + ',' + lat.toFixed(5) + ',' + lon.toFixed(5) + ')';
     var q = '[out:json][timeout:90];(' +
       'way' + HW + '["mtb:scale:imba"]' + a + ';' +
-      'way' + HW + '["mtb:scale"]' + a + ';' +
-      'relation["route"="mtb"]["mtb:scale:imba"]' + a + ';';
+      'way' + HW + '["mtb:scale"]' + a + ';';
     if (includeUnrated) q += 'way[highway~"^(path|track|cycleway|bridleway)$"]["mtb"~"^(yes|designated)$"]' + a + ';' +
       'way[highway~"^(path|cycleway|bridleway)$"]["bicycle"="designated"]' + a + ';';
-    return q + ');out tags center;';
+    return q + ');out geom;';
   }
   function parseOverpass(text) {
     var t = String(text || '').trim();
@@ -73,7 +72,27 @@
     }
     var o = JSON.parse(t);
     if (o.remark && /error|timed out/i.test(o.remark) && !(o.elements && o.elements.length)) throw new Error('Trail server: ' + o.remark);
-    return { elements: o.elements || [], osmBase: o.osm3s && o.osm3s.timestamp_osm_base };
+    return { elements: (o.elements || []).map(slimElement), osmBase: o.osm3s && o.osm3s.timestamp_osm_base };
+  }
+  // Length in meters of a list of {lat, lon} points.
+  function pathLengthM(pts) {
+    var m = 0;
+    for (var i = 1; i < pts.length; i++) if (pts[i] && pts[i - 1]) m += distKm(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon) * 1000;
+    return m;
+  }
+  // Overpass element (out geom, or out tags center) -> {type, id, center, tags, len}. len (m) is null when there is no geometry.
+  function slimElement(e) {
+    var c = e.center || null, len = e.len != null ? e.len : null;
+    if (e.geometry && e.geometry.length) {
+      len = Math.round(pathLengthM(e.geometry));
+      if (!c) {
+        var b = e.bounds;
+        if (!b) { b = { minlat: 90, minlon: 180, maxlat: -90, maxlon: -180 }; e.geometry.forEach(function (p) { if (!p) return; b.minlat = Math.min(b.minlat, p.lat); b.maxlat = Math.max(b.maxlat, p.lat); b.minlon = Math.min(b.minlon, p.lon); b.maxlon = Math.max(b.maxlon, p.lon); }); }
+        c = { lat: +((b.minlat + b.maxlat) / 2).toFixed(5), lon: +((b.minlon + b.maxlon) / 2).toFixed(5) };
+      }
+    }
+    if (!c && e.lat != null) c = { lat: e.lat, lon: e.lon };
+    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len };
   }
   function bikeAllowed(t) {
     if (t.bicycle === 'no' || t.mtb === 'no' || t.access === 'no' || t.access === 'private' || t.bicycle === 'private') return false;
@@ -102,7 +121,7 @@
       var hit = null;
       for (var i = 0; i < list.length; i++) if (distKm(list[i].seed.lat, list[i].seed.lon, c.lat, c.lon) < 3) { hit = list[i]; break; }
       if (!hit) { hit = { seed: c, ways: [] }; list.push(hit); }
-      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d });
+      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len });
     });
     var trails = [];
     order.forEach(function (key) {
@@ -117,12 +136,15 @@
         w.forEach(function (x) { if (x.tags.surface) surf[x.tags.surface] = (surf[x.tags.surface] || 0) + 1; hw[x.tags.highway] = (hw[x.tags.highway] || 0) + 1; });
         var top = function (o) { var k = null; Object.keys(o).forEach(function (q) { if (k == null || o[q] > o[k]) k = q; }); return k; };
         var surface = top(surf), highway = top(hw);
+        var lenM = 0, lenKnown = 0;
+        w.forEach(function (x) { if (x.len != null) { lenM += x.len; lenKnown++; } });
         trails.push({
           id: 't' + trails.length, name: rep.tags.name || 'Unnamed trail', named: !!rep.tags.name,
           level: lv.length ? Math.max.apply(null, lv) : null, levelMin: lv.length ? Math.min.apply(null, lv) : null,
           src: srcs.indexOf('imba') >= 0 ? 'imba' : (srcs.indexOf('singletrail') >= 0 ? 'singletrail' : null),
           lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
           ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
+          lengthMi: lenKnown ? lenM / (MI_KM * 1000) : null, lengthPartial: lenKnown > 0 && lenKnown < w.length,
           slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
         });
       });
@@ -277,7 +299,7 @@
   function chunk(a, n) { var out = []; for (var i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; }
 
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
-    OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
+    OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,

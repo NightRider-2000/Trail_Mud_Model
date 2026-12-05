@@ -26,16 +26,19 @@ It is a heuristic model checked against published wait-time rules of thumb. It i
 
 ## How to use it
 
-1. Type a 5-digit zip code and press **Find trails**. Options: distance (15, 30 or 60 miles), the easiest rating to show (default green), tree cover (one setting for every trail, because no public source gives canopy per trail), and whether to include unrated bike trails and unnamed segments.
-2. The status list shows each data source as it loads, with the time it was fetched. A red dot means that source failed, with the reason.
-3. The table lists every trail found, nearest first. Click a column heading to sort (for example by **Plan on** to see what dries first). Columns:
+1. Type a 5-digit zip code and press **Find trails**. Options: distance (15, 30 or 60 miles), tree cover (one setting for every trail, because no public source gives canopy per trail), and whether to also fetch unrated bike trails and unnamed segments.
+2. **Filters** change the table immediately without downloading again, and are remembered: ratings to show (white, green, blue, black, double black, no rating; default everything except white) and trail length (at least / at most, in miles, plus whether to keep trails whose length is unknown). The summary line says how many trails the filters show out of how many were found.
+3. The status list shows each data source as it loads, with the time it was fetched. A red dot means that source failed, with the reason.
+4. The table lists every trail that passes the filters, nearest first. Click a column heading to sort (for example by **Plan on** to see what dries first, or **Trail length** for the longest). Columns:
+   - **Trail length**: total mapped length of all the trail's segments, in miles. "Some segments missing" means part of the trail had no geometry; "unknown" means none did.
+   - **Distance from (zip)**: straight-line distance from the zip code's center point to the trail's evaluation point, not driving distance.
    - **Now**: model damage risk at the current hour (low below 0.25, moderate to 0.6, high above, or frozen / thawing).
    - **Plan on**: the later of the model's low-risk time and the early end of the rule-of-thumb window. Under it, the model time and the rule time separately.
    - **Rain, last 2 days / Next 2 days**: inches from Open-Meteo. Past rain is a weather-model estimate for the grid cell, not a rain gauge.
    - **Soil**: texture from the USDA soil survey at the trail point (dominant soil component, top horizon), or "assumed loam" when the survey has no data there.
    - **Terrain**: gentle, rolling, hilly or steep, with slope percent and the direction the ground faces.
-4. **Details** loads a trail into the full model view below the table: verdict, hour-by-hour chart, the 14-day weather table (editable, so you can override past rain with a gauge reading), soil survey and SoilGrids side by side, and terrain. The nearest trail is loaded there automatically after each search.
-5. The **Place, weather and soil** box also works without a zip code: pick one of the five starter networks or type coordinates, and it fetches the same live data for that point. If a fetch fails, a manual paste fallback opens.
+5. **Details** loads a trail into the full model view below the table: verdict, hour-by-hour chart, the 14-day weather table (editable, so you can override past rain with a gauge reading), soil survey and SoilGrids side by side, and terrain. The nearest trail is loaded there automatically after each search.
+6. The **Place, weather and soil** box also works without a zip code: pick one of the five starter networks or type coordinates, and it fetches the same live data for that point. If a fetch fails, a manual paste fallback opens.
 
 ## What happens when you search
 
@@ -67,6 +70,7 @@ Details:
 - **Zip code to location.** `https://api.zippopotam.us/us/<zip>` returns the zip code's center point.
 - **Trails.** First the page reads `data/trails/index.json`, a trail index that a GitHub Action rebuilds every Monday from OpenStreetMap extracts (see [Request limits and caching](#request-limits-and-caching)). If the zip code is outside the indexed states, or the index cannot be read (for example when the page is opened as a local file), it asks the public Overpass servers directly, trying four in turn (overpass-api.de, maps.mail.ru, overpass.private.coffee, overpass.kumi.systems) and then all four once more after 4 seconds.
 - **Grouping.** OpenStreetMap stores a trail as many short segments ("ways"). Segments with the same name are joined; same-named segments more than 3 km apart become separate trails (marked "section 2" and so on). Segments tagged `bicycle=no`, `mtb=no`, `access=no` or `private`, and footways without explicit bike access, are dropped. A trail's rating is the hardest rating on any of its segments; the table shows a range when segments differ ("Blue to black").
+- **Trail length.** The sum of the lengths of the trail's segments, measured along their mapped lines. The trail index stores each segment's length when it is built; the live Overpass request asks for segment geometry (`out geom`) and the page measures it. Mapped lines are simplified, so lengths run a little short on twisty singletrack (answer confidence: medium). Segments that share a name are summed, so an out-and-back mapped as one line counts once, and a loop mapped as several pieces counts all of them.
 - **Evaluation point.** Each trail is evaluated at the segment center closest to the middle of all its segments. Long trails get one answer for their whole length.
 - **Weather areas.** Trails are grouped into 0.1-degree cells (about 11 km north-south, 9 km east-west at 35° N). Every trail in a cell uses the weather at the cell center. Open-Meteo's own model grid is about 3 to 11 km in the US, so this costs little accuracy and cuts the number of locations by 5 to 10 times.
 - **Model run.** The page builds 14 days (7 past, 7 forecast) of daily highs, lows, rain, rain hours, humidity, cloud and wind, starts the soil at "typical for this climate" 7 days ago, and runs the hourly model to the end of the forecast. The 7 past days let real rain set the starting wetness instead of a guess.

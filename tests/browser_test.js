@@ -58,10 +58,14 @@ async function open(browser, mode, url) {
     await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
     await pg.waitForFunction(() => /Second opinion/.test(document.getElementById('sgMsg').textContent), null, { timeout: 10000 });
     const steps = await pg.innerText('#srcSteps');
-    assert(/Brevard, NC/.test(steps) && /18 trails from OpenStreetMap/.test(steps), steps);
-    assert(/soil survey texture for 18 of 18/.test(steps), steps);
+    assert(/Brevard, NC/.test(steps) && /19 trails from OpenStreetMap/.test(steps), steps);
+    assert(/soil survey texture for 19 of 19/.test(steps), steps);
     const rows = await pg.locator('#trailTable tbody tr').count(); assert.strictEqual(rows, 18);
-    assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by default');
+    assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by the default filter');
+    assert(/Showing 18 of 19 trails/.test(await pg.innerText('#areaSummary')));
+    await pg.locator('#lvFilter input[value="0"]').check();
+    assert((await pg.innerText('#trailTable')).includes('Three Lakes'), 'white filter shows it');
+    await pg.locator('#lvFilter input[value="0"]').uncheck();
     assert(/Bracken Mountain Trail/.test(await pg.innerText('#vWhere')), 'nearest trail loaded into detail view');
     assert(/Disagrees with the soil survey/.test(await pg.innerText('#sgMsg')));
     assert.strictEqual(await pg.$eval('#pasteBox', d => d.open), false, 'fallback stays closed when fetches work');
@@ -128,7 +132,7 @@ async function open(browser, mode, url) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
     fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
-    els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
+    els.forEach((e, i) => { e.len = 400 * (i + 1); const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
     Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k] })));
     const counts = {}; Object.keys(tiles).forEach(k => counts[k] = tiles[k].length);
@@ -149,6 +153,24 @@ async function open(browser, mode, url) {
     assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0);
     assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
     ok('trail index next to the page is used instead of Overpass');
+    // Length column, separate distance column, and filters.
+    assert.strictEqual(await pg.innerText('#distHead'), 'DISTANCE FROM 28712');
+    const lens = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => td.innerText));
+    assert(lens.every(x => / mi$/.test(x)), lens.join('|'));
+    const rowsFor = () => pg.locator('#trailTable tbody tr').count();
+    const all = await rowsFor();
+    await pg.locator('#lvFilter input[value="2"]').uncheck();
+    const noBlue = await rowsFor(); assert(noBlue < all);
+    assert(!(await pg.innerText('#trailTable')).match(/\tBlue\t/));
+    await pg.locator('#lvFilter input[value="2"]').check();
+    await pg.fill('#lenMin', '5');
+    const longOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => parseFloat(td.innerText)));
+    assert(longOnes.length < all && longOnes.every(x => x >= 5), longOnes.join(','));
+    await pg.fill('#lenMin', ''); await pg.fill('#lenMax', '1');
+    const shortOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => parseFloat(td.innerText)));
+    assert(shortOnes.length > 0 && shortOnes.every(x => x <= 1), shortOnes.join(','));
+    assert(/Showing \d+ of 19 trails/.test(await pg.innerText('#areaSummary')));
+    ok('trail length column, distance column and rating/length filters');
     await pg.close(); srv.close();
   }
 
