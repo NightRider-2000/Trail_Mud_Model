@@ -134,7 +134,11 @@ async function open(browser, mode, url) {
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
     els.forEach((e, i) => { e.len = 400 * (i + 1); const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
-    Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k] })));
+    // Town points: real coordinates of town centers (approximate, rounded), state as in the index format.
+    const places = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }, { name: 'Travelers Rest', st: 'SC', kind: 'city', lat: 34.9676, lon: -82.4434 },
+      { name: 'Asheville', st: 'NC', kind: 'city', lat: 35.5951, lon: -82.5515 }];
+    places.forEach(p => { const k = Math.floor(p.lat) + '_' + Math.floor(p.lon); tiles[k] = tiles[k] || []; });
+    Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: places.filter(p => Math.floor(p.lat) + '_' + Math.floor(p.lon) === k) })));
     const counts = {}; Object.keys(tiles).forEach(k => counts[k] = tiles[k].length);
     fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [34.9, -84.4, 36.6, -75.4] }], tiles: counts }));
     const srv = http.createServer((req, res) => {
@@ -155,7 +159,7 @@ async function open(browser, mode, url) {
     ok('trail index next to the page is used instead of Overpass');
     // Length column, separate distance column, and filters.
     assert.strictEqual(await pg.innerText('#distHead'), 'DISTANCE FROM 28712');
-    const lens = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => td.innerText));
+    const lens = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => td.innerText));
     assert(lens.every(x => / mi$/.test(x)), lens.join('|'));
     const rowsFor = () => pg.locator('#trailTable tbody tr').count();
     const all = await rowsFor();
@@ -164,13 +168,18 @@ async function open(browser, mode, url) {
     assert(!(await pg.innerText('#trailTable')).match(/\tBlue\t/));
     await pg.locator('#lvFilter input[value="2"]').check();
     await pg.fill('#lenMin', '5');
-    const longOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => parseFloat(td.innerText)));
+    const longOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
     assert(longOnes.length < all && longOnes.every(x => x >= 5), longOnes.join(','));
     await pg.fill('#lenMin', ''); await pg.fill('#lenMax', '1');
-    const shortOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(3)', tds => tds.map(td => parseFloat(td.innerText)));
+    const shortOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
     assert(shortOnes.length > 0 && shortOnes.every(x => x <= 1), shortOnes.join(','));
     assert(/Showing \d+ of 19 trails/.test(await pg.innerText('#areaSummary')));
     ok('trail length column, distance column and rating/length filters');
+    await pg.fill('#lenMax', '');
+    const towns = await pg.$$eval('#trailTable tbody tr td:nth-child(2)', tds => tds.map(td => td.innerText.split('\n')[0]));
+    assert(towns.includes('Brevard, NC') && towns.includes('Travelers Rest, SC'), towns.join('|'));
+    assert(/near (Brevard|Asheville|Travelers Rest), (NC|SC)/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
+    ok('town and state column from the index');
     await pg.close(); srv.close();
   }
 

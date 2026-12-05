@@ -6,6 +6,15 @@
 const fs = require('fs'), path = require('path'), readline = require('readline');
 const KEEP = ['name', 'highway', 'mtb:scale', 'mtb:scale:imba', 'surface', 'bicycle', 'mtb', 'access', 'route'];
 const HW = /^(path|track|cycleway|bridleway|footway)$/;
+// Geofabrik extract name -> two-letter state abbreviation, for the town labels.
+const ABBR = { 'alabama': 'AL', 'alaska': 'AK', 'arizona': 'AZ', 'arkansas': 'AR', 'california': 'CA', 'colorado': 'CO', 'connecticut': 'CT', 'delaware': 'DE',
+  'district-of-columbia': 'DC', 'florida': 'FL', 'georgia': 'GA', 'hawaii': 'HI', 'idaho': 'ID', 'illinois': 'IL', 'indiana': 'IN', 'iowa': 'IA', 'kansas': 'KS',
+  'kentucky': 'KY', 'louisiana': 'LA', 'maine': 'ME', 'maryland': 'MD', 'massachusetts': 'MA', 'michigan': 'MI', 'minnesota': 'MN', 'mississippi': 'MS',
+  'missouri': 'MO', 'montana': 'MT', 'nebraska': 'NE', 'nevada': 'NV', 'new-hampshire': 'NH', 'new-jersey': 'NJ', 'new-mexico': 'NM', 'new-york': 'NY',
+  'north-carolina': 'NC', 'north-dakota': 'ND', 'ohio': 'OH', 'oklahoma': 'OK', 'oregon': 'OR', 'pennsylvania': 'PA', 'rhode-island': 'RI',
+  'south-carolina': 'SC', 'south-dakota': 'SD', 'tennessee': 'TN', 'texas': 'TX', 'utah': 'UT', 'vermont': 'VT', 'virginia': 'VA', 'washington': 'WA',
+  'west-virginia': 'WV', 'wisconsin': 'WI', 'wyoming': 'WY' };
+const PLACE = /^(city|town|village)$/;
 
 function bboxOf(coords, b) {
   if (typeof coords[0] === 'number') { b[0] = Math.min(b[0], coords[1]); b[1] = Math.min(b[1], coords[0]); b[2] = Math.max(b[2], coords[1]); b[3] = Math.max(b[3], coords[0]); return b; }
@@ -40,12 +49,19 @@ async function readSeq(file, onFeature) {
 async function main() {
   const [outDir, ...inputs] = process.argv.slice(2);
   if (!outDir || !inputs.length) { console.error('usage: node scripts/build_trail_index.js <outDir> <name>:<file> ...'); process.exit(2); }
-  const tiles = {}, covered = [], seen = new Set();
+  const tiles = {}, places = {}, covered = [], seen = new Set();
   for (const spec of inputs) {
     const i = spec.indexOf(':'), name = spec.slice(0, i), file = spec.slice(i + 1);
     const area = [90, 180, -90, -180]; let n = 0;
+    const abbr = ABBR[name] || name.slice(0, 2).toUpperCase();
     await readSeq(file, f => {
       const t = f.properties || {}, id = String(f.id || t['@id'] || '');
+      if (f.geometry && f.geometry.type === 'Point' && PLACE.test(t.place || '') && t.name) {
+        // Point extracts overlap at state borders; Geofabrik clips by state polygon, so a town appears in its own state's file.
+        const [lon, lat] = f.geometry.coordinates, k = Math.floor(lat) + '_' + Math.floor(lon);
+        (places[k] = places[k] || []).push({ name: t.name, st: abbr, kind: t.place, lat: +lat.toFixed(4), lon: +lon.toFixed(4) });
+        return;
+      }
       if (!f.geometry || !wanted(t)) return;
       const m = id.match(/^([wnr])(\d+)$/); if (!m) return;
       if (seen.has(id)) return; seen.add(id);
@@ -64,7 +80,8 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   for (const f of fs.readdirSync(outDir)) if (/^-?\d+_-?\d+\.json$/.test(f)) fs.unlinkSync(path.join(outDir, f));
   const counts = {};
-  Object.keys(tiles).sort().forEach(k => { counts[k] = tiles[k].length; fs.writeFileSync(path.join(outDir, k + '.json'), JSON.stringify({ elements: tiles[k] })); });
+  const keys = new Set(Object.keys(tiles).concat(Object.keys(places)));
+  [...keys].sort().forEach(k => { counts[k] = (tiles[k] || []).length; fs.writeFileSync(path.join(outDir, k + '.json'), JSON.stringify({ elements: tiles[k] || [], places: places[k] || [] })); });
   const index = { built: new Date().toISOString(), source: 'OpenStreetMap contributors, via Geofabrik extracts (ODbL)', covered, tiles: counts };
   fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index, null, 1));
   console.log('tiles', Object.keys(counts).length, 'ways', Object.values(counts).reduce((a, b) => a + b, 0));

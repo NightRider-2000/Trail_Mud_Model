@@ -31,8 +31,8 @@ jobs:
           ARGS=""
           for s in $STATES; do
             curl -fsSL --retry 4 --retry-delay 30 -o /tmp/osm/$s.pbf "https://download.geofabrik.de/north-america/us/$s-latest.osm.pbf"
-            osmium tags-filter /tmp/osm/$s.pbf w/mtb:scale w/mtb:scale:imba w/mtb=yes,designated w/bicycle=designated -o /tmp/osm/$s-mtb.pbf --overwrite
-            osmium export /tmp/osm/$s-mtb.pbf -f geojsonseq --add-unique-id=type_id --geometry-types=linestring,polygon -o /tmp/osm/$s.geojsonseq --overwrite
+            osmium tags-filter /tmp/osm/$s.pbf w/mtb:scale w/mtb:scale:imba w/mtb=yes,designated w/bicycle=designated n/place=city,town,village -o /tmp/osm/$s-mtb.pbf --overwrite
+            osmium export /tmp/osm/$s-mtb.pbf -f geojsonseq --add-unique-id=type_id --geometry-types=point,linestring,polygon -o /tmp/osm/$s.geojsonseq --overwrite
             rm /tmp/osm/$s.pbf
             ARGS="$ARGS $s:/tmp/osm/$s.geojsonseq"
           done

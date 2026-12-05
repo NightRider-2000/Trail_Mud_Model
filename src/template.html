@@ -105,7 +105,7 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
 <ul id="srcSteps" aria-live="polite"></ul>
 <div id="areaSummary"></div>
 <div class="tablewrap" id="trailWrap" hidden><table class="trails" id="trailTable"><thead><tr>
- <th data-sort="name">Trail</th><th data-sort="level">Rating</th><th data-sort="len" style="text-align:right" title="Total mapped length of the trail's segments">Trail length</th><th data-sort="dist" style="text-align:right" id="distHead" title="Straight-line distance from the zip code center to the trail">Distance from zip</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
+ <th data-sort="name">Trail</th><th data-sort="town" title="Nearest city, town or village in OpenStreetMap">Town</th><th data-sort="level">Rating</th><th data-sort="len" style="text-align:right" title="Total mapped length of the trail's segments">Trail length</th><th data-sort="dist" style="text-align:right" id="distHead" title="Straight-line distance from the zip code center to the trail">Distance from zip</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
  <th data-sort="rain" style="text-align:right">Rain, last 2 days</th><th data-sort="next" style="text-align:right">Next 2 days</th><th>Soil</th><th>Terrain</th><th></th></tr></thead><tbody></tbody></table></div>
 <p class="hint" id="coverNote">Coverage: OpenStreetMap is edited by volunteers. Many trails are missing, and only a minority of mapped bike paths carry a difficulty rating (near Brevard NC on 2026-12-05: about 235 rated ways out of about 2,100 bike-allowed paths within 60 miles). Ratings come from the <code>mtb:scale:imba</code> tag (the green-blue-black system) when present; otherwise from the European technical scale <code>mtb:scale</code>, converted by this page as S0 green, S1 blue, S2 black, S3 and up double black. That conversion is approximate. Each trail is evaluated at one point near its middle, so long trails that cross a ridge get one answer for the whole trail. Check the land manager's status page before you go; closures are not in this data.</p>
 </section>
@@ -504,11 +504,16 @@ function saveFilters(){ try { localStorage.setItem('twm-filters', JSON.stringify
 })();
 $('filters').addEventListener('input', function(){ saveFilters(); renderArea(); });
 $('filters').addEventListener('change', function(){ saveFilters(); renderArea(); });
+function townCell(t){
+  if(!t.town) return '<small>no town within 25 mi</small>';
+  return esc(t.town.label) + (t.town.miles >= 3 ? '<small>' + t.town.miles.toFixed(0) + ' mi from town center</small>' : '') + (t.town.stAssumed ? '<small>state assumed from zip code</small>' : '');
+}
 var NOW_WORD = {ok:'Low risk', warn:'Moderate', bad:'High', frozen:'Frozen'};
 function lvIcon(t){ return '<i class="lv '+(t.level==null?'none':T.LEVELS[t.level].key)+'" aria-hidden="true"></i>'; }
 function sortVal(t, k){
   var r = t.run;
   if(k==='name') return t.name.toLowerCase();
+  if(k==='town') return t.town ? (t.town.st + ' ' + t.town.name).toLowerCase() : '~';
   if(k==='level') return t.level == null ? -1 : -t.level;
   if(k==='len') return t.lengthMi == null ? 1e9 : -t.lengthMi;
   if(k==='risk') return r ? -r.v.Rnow : 9;
@@ -534,7 +539,7 @@ function renderArea(){
     var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
     var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
     return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
-      '<td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
+      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
@@ -545,7 +550,7 @@ function renderArea(){
 function showTrail(t){
   if(!t || !t.run) return;
   st = Object.assign({}, t.run.st, {days: t.run.st.days.map(function(r){return Object.assign({}, r);}), net:null, preset:null,
-    where: t.name + ' · ' + T.levelText(t) + (t.lengthMi != null ? ' · ' + t.lengthMi.toFixed(1) + ' mi long' : '') + ' · ' + t.distMi.toFixed(1) + ' mi from ' + area.origin.zip});
+    where: t.name + (t.town ? ' near ' + t.town.label : '') + ' · ' + T.levelText(t) + (t.lengthMi != null ? ' · ' + t.lengthMi.toFixed(1) + ' mi long' : '') + ' · ' + t.distMi.toFixed(1) + ' mi from ' + area.origin.zip});
   st.liveNote = (t.soil ? '' : 'No soil survey data at this trail point, so the soil is an assumed loam. ') + 'Tree cover is your setting for the list (' + M.CANOPY[st.canopy].label.toLowerCase() + '), not a measurement.';
   $('presetNote').textContent = 'Live data from Open-Meteo for the weather area around this trail: 7 past days (weather-model estimates, not rain gauges) and 7 forecast days.';
   Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed','false'); });

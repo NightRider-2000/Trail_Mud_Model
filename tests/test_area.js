@@ -133,4 +133,14 @@ ok('evaluate one trail end to end', () => {
   const noSoil = T.evaluate(tr, loc, null, null, { nowMs: Date.parse('2026-12-05T16:30:00Z') });
   assert.strictEqual(noSoil.st.soil, 'loam'); assert.strictEqual(noSoil.st.soilFrom, 'assumed'); assert.strictEqual(noSoil.cfg.slope, 12);
 });
+ok('nearest town', () => {
+  const pl = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }, { name: 'Pickens', st: null, kind: 'city', lat: 34.8834, lon: -82.7071 }];
+  assert.strictEqual(T.nearestPlace(35.24, -82.76, pl, 'SC').label, 'Brevard, NC');
+  const p2 = T.nearestPlace(34.9, -82.7, pl, 'SC'); assert.strictEqual(p2.label, 'Pickens, SC'); assert.strictEqual(p2.stAssumed, true);
+  assert.strictEqual(T.nearestPlace(40, -100, pl, 'SC'), null);
+  const ov = T.parseOverpass(JSON.stringify({ elements: [{ type: 'node', id: 1, lat: 35.23, lon: -82.73, tags: { place: 'town', name: 'Brevard', 'addr:state': 'NC' } },
+    { type: 'way', id: 2, center: { lat: 35.2, lon: -82.6 }, tags: { highway: 'path', name: 'X', 'mtb:scale:imba': '2' } }] }));
+  assert.strictEqual(ov.places.length, 1); assert.strictEqual(ov.places[0].st, 'NC'); assert.strictEqual(ov.elements.length, 1);
+  assert(T.overpassQuery(35, -82, 60, false).includes('node["place"~"^(city|town|village)$"]["name"](around:111561'));
+});
 console.log(n, 'tests passed');

@@ -67,13 +67,14 @@
       var ix = JSON.parse(r.text);
       var inside = (ix.covered || []).filter(function (c) { var b = c.bbox; return lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3]; });
       if (!inside.length) throw new Error('this zip code is outside the states in the trail index');
-      var need = T.tilesFor(lat, lon, radiusMi).filter(function (k) { return ix.tiles && ix.tiles[k]; });
+      var need = T.tilesFor(lat, lon, radiusMi + 15).filter(function (k) { return ix.tiles && (k in ix.tiles); });
       return Promise.all(need.map(function (k) {
-        return fetchText(INDEX_BASE + k + '.json', null, 15000).then(function (t) { if (!t.ok) throw new Error('tile ' + k + ' HTTP ' + t.status); return JSON.parse(t.text).elements.map(T.slimElement); });
+        return fetchText(INDEX_BASE + k + '.json', null, 15000).then(function (t) { if (!t.ok) throw new Error('tile ' + k + ' HTTP ' + t.status); return JSON.parse(t.text); });
       })).then(function (parts) {
-        var els = [].concat.apply([], parts);
+        var els = [], places = [];
+        parts.forEach(function (p) { els = els.concat((p.elements || []).map(T.slimElement)); places = places.concat(p.places || []); });
         var edge = T.circleLeavesCover(lat, lon, radiusMi, ix.covered);
-        return { elements: els, osmBase: null, server: 'trail index built ' + ix.built.slice(0, 10) + ' from Geofabrik extracts (' + ix.covered.map(function (c) { return c.name; }).join(', ') + ')', edge: edge };
+        return { elements: els, places: places, osmBase: null, server: 'trail index built ' + ix.built.slice(0, 10) + ' from Geofabrik extracts (' + ix.covered.map(function (c) { return c.name; }).join(', ') + ')', edge: edge };
       });
     });
   }
@@ -102,7 +103,7 @@
       return fetchText(servers[i], { method: 'POST', body: body }, 60000).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         var p = T.parseOverpass(r.text);
-        var v = { elements: p.elements, osmBase: p.osmBase, server: host(servers[i]) };
+        var v = { elements: p.elements, places: p.places, osmBase: p.osmBase, server: host(servers[i]) };
         cacheSet(key, v); return v;
       }).catch(function (e) { errors.push(host(servers[i]) + ': ' + e.message); return attempt(i + 1, round); });
     }
@@ -206,6 +207,8 @@
       }, { liveOnly: opts.liveOnly });
     }).then(function (ov) {
       var g = T.groupTrails(ov.elements, res.origin, opts.radiusMi, opts);
+      g.trails.forEach(function (t) { t.town = T.nearestPlace(t.lat, t.lon, ov.places, res.origin.state); });
+      res.townSource = ov.places && ov.places.length ? 'ok' : 'none';
       res.dropped = g.dropped; res.totalFound = g.trails.length; res.osmBase = ov.osmBase;
       var max = opts.maxTrails || 300;
       res.trails = g.trails.slice(0, max); res.capped = g.trails.length > max;

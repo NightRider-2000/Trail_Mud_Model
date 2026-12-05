@@ -60,6 +60,8 @@
     var q = '[out:json][timeout:90];(' +
       'way' + HW + '["mtb:scale:imba"]' + a + ';' +
       'way' + HW + '["mtb:scale"]' + a + ';';
+    // Towns for the "Town, ST" label. Searched a little wider so trails near the edge still find a town.
+    q += 'node["place"~"^(city|town|village)$"]["name"](around:' + Math.round((radiusMi * MI_KM + 15) * 1000) + ',' + lat.toFixed(5) + ',' + lon.toFixed(5) + ');';
     if (includeUnrated) q += 'way[highway~"^(path|track|cycleway|bridleway)$"]["mtb"~"^(yes|designated)$"]' + a + ';' +
       'way[highway~"^(path|cycleway|bridleway)$"]["bicycle"="designated"]' + a + ';';
     return q + ');out geom;';
@@ -72,7 +74,26 @@
     }
     var o = JSON.parse(t);
     if (o.remark && /error|timed out/i.test(o.remark) && !(o.elements && o.elements.length)) throw new Error('Trail server: ' + o.remark);
-    return { elements: (o.elements || []).map(slimElement), osmBase: o.osm3s && o.osm3s.timestamp_osm_base };
+    var els = o.elements || [], places = [], ways = [];
+    els.forEach(function (e) {
+      var t = e.tags || {};
+      if (e.type === 'node' && t.place && t.name && !t.highway) places.push({ name: t.name, st: stateTag(t), kind: t.place, lat: e.lat, lon: e.lon });
+      else ways.push(slimElement(e));
+    });
+    return { elements: ways, places: places, osmBase: o.osm3s && o.osm3s.timestamp_osm_base };
+  }
+  // Two-letter state from a place node's own tags, when mappers added one. Otherwise null.
+  function stateTag(t) {
+    var v = t['is_in:state_code'] || t['addr:state'] || '';
+    return /^[A-Z]{2}$/.test(v) ? v : null;
+  }
+  // Nearest town to a point. places: [{name, st, kind, lat, lon}]. fallbackSt is used when a place has no state.
+  function nearestPlace(lat, lon, places, fallbackSt) {
+    var best = null, bd = 1e9;
+    (places || []).forEach(function (p) { var d = distMi(lat, lon, p.lat, p.lon); if (d < bd) { bd = d; best = p; } });
+    if (!best || bd > 25) return null;
+    var st = best.st || fallbackSt || '';
+    return { name: best.name, st: st, stAssumed: !best.st, kind: best.kind, miles: bd, label: best.name + (st ? ', ' + st : '') };
   }
   // Length in meters of a list of {lat, lon} points.
   function pathLengthM(pts) {
@@ -299,7 +320,7 @@
   function chunk(a, n) { var out = []; for (var i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; }
 
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
-    OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
+    nearestPlace: nearestPlace, OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
