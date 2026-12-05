@@ -31,6 +31,24 @@ function lengthM(coords) {
   }
   return m;
 }
+// Points every ~100 m along a LineString (lon, lat pairs), ends included, as [lat, lon] rounded to 5 decimals.
+// Used by the page to look up elevations for the trail's climb. Polygons use their outer ring.
+function sample(coords, step) {
+  if (typeof coords[0][0] !== 'number') coords = coords[0];
+  const out = [[+coords[0][1].toFixed(5), +coords[0][0].toFixed(5)]], r = Math.PI / 180;
+  let carry = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const [lo1, la1] = coords[i - 1], [lo2, la2] = coords[i];
+    const h = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2;
+    const d = 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+    let at = step - carry;
+    while (at < d) { const f = at / d; out.push([+(la1 + (la2 - la1) * f).toFixed(5), +(lo1 + (lo2 - lo1) * f).toFixed(5)]); at += step; }
+    carry = d - (at - step);
+  }
+  const last = coords[coords.length - 1], end = [+last[1].toFixed(5), +last[0].toFixed(5)];
+  const prev = out[out.length - 1]; if (prev[0] !== end[0] || prev[1] !== end[1]) out.push(end);
+  return out;
+}
 function wanted(t) {
   if (!HW.test(t.highway || '')) return false;
   if (t['mtb:scale'] != null || t['mtb:scale:imba'] != null) return true;
@@ -70,8 +88,9 @@ async function main() {
       const lat = +((b[0] + b[2]) / 2).toFixed(5), lon = +((b[1] + b[3]) / 2).toFixed(5);
       const tags = {}; KEEP.forEach(k => { if (t[k] != null) tags[k] = String(t[k]); });
       const len = Math.round(lengthM(f.geometry.coordinates));
+      const pts = sample(f.geometry.coordinates, 100);
       const key = Math.floor(lat) + '_' + Math.floor(lon);
-      (tiles[key] = tiles[key] || []).push({ type: { w: 'way', n: 'node', r: 'relation' }[m[1]], id: +m[2], center: { lat, lon }, tags, len });
+      (tiles[key] = tiles[key] || []).push({ type: { w: 'way', n: 'node', r: 'relation' }[m[1]], id: +m[2], center: { lat, lon }, tags, len, pts });
       n++;
     });
     covered.push({ name, ways: n, bbox: area.map(x => +x.toFixed(3)) });
@@ -86,4 +105,5 @@ async function main() {
   fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index, null, 1));
   console.log('tiles', Object.keys(counts).length, 'ways', Object.values(counts).reduce((a, b) => a + b, 0));
 }
-main().catch(e => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+module.exports = { sample, lengthM };

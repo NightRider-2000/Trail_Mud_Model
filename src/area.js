@@ -101,11 +101,24 @@
     for (var i = 1; i < pts.length; i++) if (pts[i] && pts[i - 1]) m += distKm(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon) * 1000;
     return m;
   }
-  // Overpass element (out geom, or out tags center) -> {type, id, center, tags, len}. len (m) is null when there is no geometry.
+  // Points every `step` m along [{lat, lon}], ends included, as [lat, lon]. Same rule as scripts/build_trail_index.js.
+  function samplePath(geom, step) {
+    var g = geom.filter(Boolean), out = [[+g[0].lat.toFixed(5), +g[0].lon.toFixed(5)]], carry = 0;
+    for (var i = 1; i < g.length; i++) {
+      var d = distKm(g[i - 1].lat, g[i - 1].lon, g[i].lat, g[i].lon) * 1000, at = step - carry;
+      while (at < d) { var f = at / d; out.push([+(g[i - 1].lat + (g[i].lat - g[i - 1].lat) * f).toFixed(5), +(g[i - 1].lon + (g[i].lon - g[i - 1].lon) * f).toFixed(5)]); at += step; }
+      carry = d - (at - step);
+    }
+    var e = [+g[g.length - 1].lat.toFixed(5), +g[g.length - 1].lon.toFixed(5)], l = out[out.length - 1];
+    if (l[0] !== e[0] || l[1] !== e[1]) out.push(e);
+    return out;
+  }
+  // Overpass element (out geom, or out tags center) -> {type, id, center, tags, len, pts}. len (m) is null when there is no geometry.
   function slimElement(e) {
-    var c = e.center || null, len = e.len != null ? e.len : null;
+    var c = e.center || null, len = e.len != null ? e.len : null, pts = e.pts || null;
     if (e.geometry && e.geometry.length) {
       len = Math.round(pathLengthM(e.geometry));
+      pts = samplePath(e.geometry, 100);
       if (!c) {
         var b = e.bounds;
         if (!b) { b = { minlat: 90, minlon: 180, maxlat: -90, maxlon: -180 }; e.geometry.forEach(function (p) { if (!p) return; b.minlat = Math.min(b.minlat, p.lat); b.maxlat = Math.max(b.maxlat, p.lat); b.minlon = Math.min(b.minlon, p.lon); b.maxlon = Math.max(b.maxlon, p.lon); }); }
@@ -113,7 +126,7 @@
       }
     }
     if (!c && e.lat != null) c = { lat: e.lat, lon: e.lon };
-    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len };
+    return { type: e.type, id: e.id, center: c, tags: e.tags || {}, len: len, pts: pts };
   }
   function bikeAllowed(t) {
     if (t.bicycle === 'no' || t.mtb === 'no' || t.access === 'no' || t.access === 'private' || t.bicycle === 'private') return false;
@@ -142,7 +155,7 @@
       var hit = null;
       for (var i = 0; i < list.length; i++) if (distKm(list[i].seed.lat, list[i].seed.lon, c.lat, c.lon) < 3) { hit = list[i]; break; }
       if (!hit) { hit = { seed: c, ways: [] }; list.push(hit); }
-      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len });
+      hit.ways.push({ id: e.type + '/' + e.id, lat: c.lat, lon: c.lon, tags: t, d: d, len: e.len == null ? null : e.len, pts: e.pts || null });
     });
     var trails = [];
     order.forEach(function (key) {
@@ -166,6 +179,7 @@
           lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
           ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
           lengthMi: lenKnown ? lenM / (MI_KM * 1000) : null, lengthPartial: lenKnown > 0 && lenKnown < w.length,
+          paths: thinPaths(w.map(function (x) { return x.pts; }).filter(function (p) { return p && p.length > 1; }), 100),
           slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
         });
       });
@@ -317,6 +331,27 @@
     var pts = [[lat + dLat, lon], [lat - dLat, lon], [lat, lon + dLon], [lat, lon - dLon]];
     return pts.some(function (p) { return !(covered || []).some(function (c) { var b = c.bbox; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; }); });
   }
+  // Keep at most `max` sample points for a trail by taking every k-th point of each path (ends kept).
+  function thinPaths(paths, max) {
+    var n = 0; paths.forEach(function (p) { n += p.length; });
+    if (n <= max) return paths;
+    var k = Math.ceil(n / max);
+    return paths.map(function (p) { var o = p.filter(function (_, i) { return i % k === 0; }); if (o[o.length - 1] !== p[p.length - 1]) o.push(p[p.length - 1]); return o; });
+  }
+  // Climb along the mapped lines. elevs: elevations (m) for the flattened paths, in order.
+  // Returns {up, down, climbFt}: climbFt is the larger of total ascent and total descent, so it does not depend on
+  // which direction the mapper drew each segment. Uses only changes of 1 m or more between samples.
+  function climbFrom(paths, elevs) {
+    var i = 0, up = 0, down = 0;
+    paths.forEach(function (p) {
+      for (var j = 0; j < p.length; j++, i++) {
+        if (j === 0) continue;
+        var d = elevs[i] - elevs[i - 1];
+        if (d >= 1) up += d; else if (d <= -1) down -= d;
+      }
+    });
+    return { up: up, down: down, climbFt: Math.max(up, down) * 3.28084 };
+  }
   function chunk(a, n) { var out = []; for (var i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; }
 
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
@@ -324,6 +359,6 @@
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
-    evaluate: evaluate, chunk: chunk, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
+    evaluate: evaluate, chunk: chunk, samplePath: samplePath, thinPaths: thinPaths, climbFrom: climbFrom, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailArea;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -132,7 +132,7 @@ async function open(browser, mode, url) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
     fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
-    els.forEach((e, i) => { e.len = 400 * (i + 1); const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
+    els.forEach((e, i) => { e.len = 400 * (i + 1); e.pts = [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon], [e.center.lat + 0.002, e.center.lon]]; const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
     // Town points: real coordinates of town centers (approximate, rounded), state as in the index format.
     const places = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }, { name: 'Travelers Rest', st: 'SC', kind: 'city', lat: 34.9676, lon: -82.4434 },
@@ -180,6 +180,20 @@ async function open(browser, mode, url) {
     assert(towns.includes('Brevard, NC') && towns.includes('Travelers Rest, SC'), towns.join('|'));
     assert(/near (Brevard|Asheville|Travelers Rest), (NC|SC)/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
     ok('town and state column from the index');
+    // Elevation gain: mock elevations cycle 789, 787, 780, 795, 803, so each 3-point path gets a known climb.
+    await pg.waitForFunction(() => !/loading/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
+    const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
+    assert(climbs.every(x => / ft$/.test(x)), climbs.join('|'));
+    await pg.fill('#climbMin', '1000000');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 0);
+    assert(/No trails match the filters/.test(await pg.innerText('#areaSummary')));
+    await pg.fill('#climbMin', ''); await pg.fill('#distMax', '5');
+    const d = await pg.$$eval('#trailTable tbody tr td:nth-child(6)', tds => tds.map(td => parseFloat(td.innerText)));
+    assert(d.length > 0 && d.every(x => x <= 5), d.join(','));
+    await pg.fill('#distMax', '');
+    const box = await pg.$eval('#filterSec', el => el.getBoundingClientRect().bottom), tbl = await pg.$eval('#trailWrap', el => el.getBoundingClientRect().top);
+    assert(box < tbl, 'filter section sits above the table');
+    ok('elevation gain column and distance / elevation gain filters');
     await pg.close(); srv.close();
   }
 

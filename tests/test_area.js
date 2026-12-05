@@ -143,4 +143,18 @@ ok('nearest town', () => {
   assert.strictEqual(ov.places.length, 1); assert.strictEqual(ov.places[0].st, 'NC'); assert.strictEqual(ov.elements.length, 1);
   assert(T.overpassQuery(35, -82, 60, false).includes('node["place"~"^(city|town|village)$"]["name"](around:111561'));
 });
+ok('sample points and elevation gain', () => {
+  const p = T.samplePath([{ lat: 35.2, lon: -82.6 }, { lat: 35.21, lon: -82.61 }], 100);
+  assert.strictEqual(p.length, 16); assert.deepStrictEqual(p[15], [35.21, -82.61]);
+  const { sample } = require('../scripts/build_trail_index.js');
+  assert.deepStrictEqual(sample([[-82.6, 35.2], [-82.61, 35.21]], 100), p, 'index builder and page sample the same points');
+  // up 10, down 5; second path down 10. Descent total 15 > ascent 10, so gain is 15 m whichever way it was drawn.
+  const c = T.climbFrom([[[0, 0], [0, 0], [0, 0]], [[0, 0], [0, 0]]], [100, 110, 105, 200, 190]);
+  assert.deepStrictEqual([c.up, c.down], [10, 15]); assert.strictEqual(c.climbFt.toFixed(1), '49.2');
+  assert.strictEqual(T.climbFrom([[[0, 0], [0, 0]]], [100, 100.5]).up, 0, 'changes under 1 m ignored');
+  const thin = T.thinPaths([Array.from({ length: 150 }, (_, i) => [i, 0])], 100);
+  assert(thin[0].length <= 100 && thin[0][thin[0].length - 1][0] === 149);
+  const g = T.groupTrails(T.parseOverpass(fx('overpass_geom_synthetic.json')).elements, { lat: 35.2, lon: -82.6 }, 60, {});
+  assert.strictEqual(g.trails.find(t => t.name === 'Test Trail').paths.length, 2);
+});
 console.log(n, 'tests passed');

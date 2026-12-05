@@ -171,6 +171,34 @@
     }, Promise.resolve()).then(function () { return out; });
   }
 
+  // Elevation gain per trail from the sample points along its mapped lines. 100 elevations per call.
+  // trails: [{id, paths}] -> {id: {up, down, climbFt}}. Trails without paths are skipped.
+  function climb(trails) {
+    var out = {}, jobs = [];
+    trails.forEach(function (t) {
+      if (!t.paths || !t.paths.length) return;
+      var key = 'cl:' + t.paths.map(function (p) { return p[0].join(',') + ':' + p.length; }).join('|');
+      var c = cacheGet(key, TTL.terrain);
+      if (c) { out[t.id] = c.v; return; }
+      var flat = []; t.paths.forEach(function (p) { flat = flat.concat(p); });
+      jobs.push({ t: t, key: key, flat: flat });
+    });
+    // Pack whole trails into calls of up to 100 points.
+    var calls = [], cur = [], n = 0;
+    jobs.forEach(function (j) { if (n + j.flat.length > 100 && cur.length) { calls.push(cur); cur = []; n = 0; } cur.push(j); n += j.flat.length; });
+    if (cur.length) calls.push(cur);
+    return calls.reduce(function (pr, call) {
+      return pr.then(function () {
+        var pts = []; call.forEach(function (j) { pts = pts.concat(j.flat); });
+        return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+          if (!r.ok) throw new Error('Elevation: ' + errText(r));
+          var e = T.parseElevation(r.text), i = 0;
+          call.forEach(function (j) { var v = T.climbFrom(j.t.paths, e.slice(i, i + j.flat.length)); i += j.flat.length; out[j.t.id] = v; cacheSet(j.key, v); });
+        });
+      });
+    }, Promise.resolve()).then(function () { return out; });
+  }
+
   function soilGrids(lat, lon) {
     var url = A.soilGridsUrl(lat, lon), c = cacheGet('sg:' + url, TTL.soilgrids);
     if (c) return Promise.resolve(c.v);
@@ -251,6 +279,6 @@
   }
 
   root.TrailLive = { fetchText: fetchText, zip: zip, trails: trails, weather: weather, soil: soil, terrain: terrain, soilGrids: soilGrids,
-    weatherOne: weatherOne, findTrails: findTrails, clearCache: clearCache, TTL: TTL };
+    weatherOne: weatherOne, findTrails: findTrails, climb: climb, clearCache: clearCache, TTL: TTL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailLive;
 })(typeof window !== 'undefined' ? window : globalThis);

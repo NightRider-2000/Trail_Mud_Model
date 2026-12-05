@@ -86,26 +86,53 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
  <label class="chk"><input type="checkbox" id="incUnnamed"> Include unnamed segments</label>
  <button type="submit" class="btn" id="findBtn">Find trails</button>
 </form>
-<fieldset id="filters">
- <legend>Filter the list (changes the table right away, no new download)</legend>
- <div class="frow" id="lvFilter" role="group" aria-label="Ratings to show">
-  <label class="chk"><input type="checkbox" value="0"><i class="lv white"></i>White</label>
-  <label class="chk"><input type="checkbox" value="1" checked><i class="lv green"></i>Green</label>
-  <label class="chk"><input type="checkbox" value="2" checked><i class="lv blue"></i>Blue</label>
-  <label class="chk"><input type="checkbox" value="3" checked><i class="lv black"></i>Black</label>
-  <label class="chk"><input type="checkbox" value="4" checked><i class="lv dblack"></i>Double black</label>
-  <label class="chk"><input type="checkbox" value="none" checked><i class="lv none"></i>No rating</label>
- </div>
- <div class="frow">
-  <label>Trail length at least (miles)<input type="number" id="lenMin" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
-  <label>Trail length at most (miles)<input type="number" id="lenMax" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
-  <label class="chk"><input type="checkbox" id="lenUnknown" checked> Keep trails with unknown length</label>
- </div>
-</fieldset>
 <ul id="srcSteps" aria-live="polite"></ul>
+</section>
+
+<section id="filterSec">
+<style>
+#filterSec{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px}
+#filterSec h2{font-size:22px;font-weight:800}
+#filterSec .frow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:end}
+#filterSec .ftitle{font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute);width:100%}
+#filterSec label{display:flex;flex-direction:column;gap:4px;font:500 13px var(--body);color:var(--mute)}
+#filterSec label.chk{flex-direction:row;align-items:center;gap:8px;min-height:44px;color:var(--ink);font-size:15px}
+#filterSec input[type=number]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;color:var(--ink);font-size:16px;width:150px}
+#filterSec input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+</style>
+<h2>Filter trails</h2>
+<p class="hint">Changes the table right away without downloading again. Your settings are remembered.</p>
+<div class="frow" id="lvFilter" role="group" aria-label="Trail rating">
+ <span class="ftitle">Trail rating</span>
+ <label class="chk"><input type="checkbox" value="0"><i class="lv white"></i>White</label>
+ <label class="chk"><input type="checkbox" value="1" checked><i class="lv green"></i>Green</label>
+ <label class="chk"><input type="checkbox" value="2" checked><i class="lv blue"></i>Blue</label>
+ <label class="chk"><input type="checkbox" value="3" checked><i class="lv black"></i>Black</label>
+ <label class="chk"><input type="checkbox" value="4" checked><i class="lv dblack"></i>Double black</label>
+ <label class="chk"><input type="checkbox" value="none" checked><i class="lv none"></i>No rating</label>
+</div>
+<div class="frow">
+ <span class="ftitle">Distance from zip code</span>
+ <label>Within (miles)<input type="number" id="distMax" min="0" step="5" inputmode="decimal" placeholder="any"></label>
+</div>
+<div class="frow">
+ <span class="ftitle">Trail length</span>
+ <label>At least (miles)<input type="number" id="lenMin" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
+ <label>At most (miles)<input type="number" id="lenMax" min="0" step="0.5" inputmode="decimal" placeholder="any"></label>
+</div>
+<div class="frow">
+ <span class="ftitle">Elevation gain</span>
+ <label>At least (feet)<input type="number" id="climbMin" min="0" step="50" inputmode="decimal" placeholder="any"></label>
+ <label>At most (feet)<input type="number" id="climbMax" min="0" step="50" inputmode="decimal" placeholder="any"></label>
+ <label class="chk"><input type="checkbox" id="lenUnknown" checked> Keep trails whose length or elevation gain is unknown</label>
+</div>
+</section>
+
+<section id="trailsSec">
+<style>#trailsSec{display:flex;flex-direction:column;gap:10px}</style>
 <div id="areaSummary"></div>
 <div class="tablewrap" id="trailWrap" hidden><table class="trails" id="trailTable"><thead><tr>
- <th data-sort="name">Trail</th><th data-sort="town" title="Nearest city, town or village in OpenStreetMap">Town</th><th data-sort="level">Rating</th><th data-sort="len" style="text-align:right" title="Total mapped length of the trail's segments">Trail length</th><th data-sort="dist" style="text-align:right" id="distHead" title="Straight-line distance from the zip code center to the trail">Distance from zip</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
+ <th data-sort="name">Trail</th><th data-sort="town" title="Nearest city, town or village in OpenStreetMap">Town</th><th data-sort="level">Rating</th><th data-sort="len" style="text-align:right" title="Total mapped length of the trail's segments">Trail length</th><th data-sort="climb" style="text-align:right" title="Approximate: the larger of total climb and total descent along the mapped line, from 90 m elevation data">Elevation gain</th><th data-sort="dist" style="text-align:right" id="distHead" title="Straight-line distance from the zip code center to the trail">Distance from zip</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
  <th data-sort="rain" style="text-align:right">Rain, last 2 days</th><th data-sort="next" style="text-align:right">Next 2 days</th><th>Soil</th><th>Terrain</th><th></th></tr></thead><tbody></tbody></table></div>
 <p class="hint" id="coverNote">Coverage: OpenStreetMap is edited by volunteers. Many trails are missing, and only a minority of mapped bike paths carry a difficulty rating (near Brevard NC on 2026-12-05: about 235 rated ways out of about 2,100 bike-allowed paths within 60 miles). Ratings come from the <code>mtb:scale:imba</code> tag (the green-blue-black system) when present; otherwise from the European technical scale <code>mtb:scale</code>, converted by this page as S0 green, S1 blue, S2 black, S3 and up double black. That conversion is approximate. Each trail is evaluated at one point near its middle, so long trails that cross a ridge get one answer for the whole trail. Check the land manager's status page before you go; closures are not in this data.</p>
 </section>
@@ -484,15 +511,18 @@ function renderSteps(steps){
 }
 function readFilters(){
   var lv = {}; Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ lv[i.value] = i.checked; });
-  var mn = parseFloat($('lenMin').value), mx = parseFloat($('lenMax').value);
-  return { lv: lv, min: isNaN(mn) ? null : mn, max: isNaN(mx) ? null : mx, keepUnknown: $('lenUnknown').checked };
+  var num = function(id){ var v = parseFloat($(id).value); return isNaN(v) ? null : v; };
+  return { lv: lv, min: num('lenMin'), max: num('lenMax'), cmin: num('climbMin'), cmax: num('climbMax'), dist: num('distMax'), keepUnknown: $('lenUnknown').checked };
 }
 function passesFilter(t){
   var f = readFilters();
   if(!f.lv[t.level == null ? 'none' : String(t.level)]) return false;
-  if(t.lengthMi == null) return (f.min == null && f.max == null) || f.keepUnknown;
-  if(f.min != null && t.lengthMi < f.min) return false;
-  if(f.max != null && t.lengthMi > f.max) return false;
+  if(f.dist != null && t.distMi > f.dist) return false;
+  if(t.lengthMi == null){ if((f.min != null || f.max != null) && !f.keepUnknown) return false; }
+  else { if(f.min != null && t.lengthMi < f.min) return false; if(f.max != null && t.lengthMi > f.max) return false; }
+  var c = t.climb ? t.climb.climbFt : null;
+  if(c == null){ if((f.cmin != null || f.cmax != null) && !f.keepUnknown) return false; }
+  else { if(f.cmin != null && c < f.cmin) return false; if(f.cmax != null && c > f.cmax) return false; }
   return true;
 }
 function saveFilters(){ try { localStorage.setItem('twm-filters', JSON.stringify(readFilters())); } catch(e){} }
@@ -500,10 +530,11 @@ function saveFilters(){ try { localStorage.setItem('twm-filters', JSON.stringify
   var f = null; try { f = JSON.parse(localStorage.getItem('twm-filters') || 'null'); } catch(e){}
   if(!f) return;
   Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ if(f.lv && i.value in f.lv) i.checked = !!f.lv[i.value]; });
-  if(f.min != null) $('lenMin').value = f.min; if(f.max != null) $('lenMax').value = f.max; $('lenUnknown').checked = f.keepUnknown !== false;
+  [['lenMin','min'],['lenMax','max'],['climbMin','cmin'],['climbMax','cmax'],['distMax','dist']].forEach(function(p){ if(f[p[1]] != null) $(p[0]).value = f[p[1]]; });
+  $('lenUnknown').checked = f.keepUnknown !== false;
 })();
-$('filters').addEventListener('input', function(){ saveFilters(); renderArea(); });
-$('filters').addEventListener('change', function(){ saveFilters(); renderArea(); });
+$('filterSec').addEventListener('input', function(){ saveFilters(); renderArea(); });
+$('filterSec').addEventListener('change', function(){ saveFilters(); renderArea(); });
 function townCell(t){
   if(!t.town) return '<small>no town within 25 mi</small>';
   return esc(t.town.label) + (t.town.miles >= 3 ? '<small>' + t.town.miles.toFixed(0) + ' mi from town center</small>' : '') + (t.town.stAssumed ? '<small>state assumed from zip code</small>' : '');
@@ -516,6 +547,7 @@ function sortVal(t, k){
   if(k==='town') return t.town ? (t.town.st + ' ' + t.town.name).toLowerCase() : '~';
   if(k==='level') return t.level == null ? -1 : -t.level;
   if(k==='len') return t.lengthMi == null ? 1e9 : -t.lengthMi;
+  if(k==='climb') return t.climb == null ? 1e9 : -t.climb.climbFt;
   if(k==='risk') return r ? -r.v.Rnow : 9;
   if(k==='ok') return r ? (r.v.planHour == null ? 1e6 : r.v.planHour) : 1e7;
   if(k==='rain') return r ? -r.rain.past2 : 9;
@@ -539,7 +571,7 @@ function renderArea(){
     var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
     var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
     return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
-      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
+      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.paths && t.paths.length ? (area.climbErr ? 'failed' : 'loading…') : 'unknown')+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
@@ -581,6 +613,8 @@ function findTrails(){
       if(d.unnamed) notes.push(d.unnamed + ' unnamed segments');
       if(d.noBikes) notes.push(d.noBikes + ' segments closed to bikes');
       if(notes.length) $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="ok">Left out: ' + esc(notes.join(', ')) + '.</li>');
+      L.climb(res.trails).then(function(c){ res.trails.forEach(function(t){ if(c[t.id]) t.climb = c[t.id]; }); if(area === res) renderArea(); },
+        function(e){ res.climbErr = e.message; if(area === res){ renderArea(); $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="warn">Elevation gain failed: ' + esc(e.message) + '</li>'); } });
       if(!st.fromArea){ var first = res.trails.filter(function(t){return t.run && passesFilter(t);})[0]; if(first){ st.fromArea = true; showTrailQuiet(first); } }
     }
   }).then(function(){ areaBusy = false; $('findBtn').disabled = false; }, function(){ areaBusy = false; $('findBtn').disabled = false; });
