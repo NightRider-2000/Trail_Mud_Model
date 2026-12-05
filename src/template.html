@@ -571,7 +571,7 @@ function renderArea(){
     var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
     var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
     return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
-      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.paths && t.paths.length ? (area.climbErr ? 'failed' : 'loading…') : 'unknown')+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
+      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown')+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
@@ -613,7 +613,8 @@ function findTrails(){
       if(d.unnamed) notes.push(d.unnamed + ' unnamed segments');
       if(d.noBikes) notes.push(d.noBikes + ' segments closed to bikes');
       if(notes.length) $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="ok">Left out: ' + esc(notes.join(', ')) + '.</li>');
-      L.climb(res.trails).then(function(c){ res.trails.forEach(function(t){ if(c[t.id]) t.climb = c[t.id]; }); if(area === res) renderArea(); },
+      var applyClimb = function(c, state){ res.trails.forEach(function(t){ if(c[t.id]) t.climb = c[t.id]; }); res.climbWait = state === 'waiting'; if(area === res) renderArea(); };
+      L.climb(res.trails, applyClimb).then(function(c){ applyClimb(c); },
         function(e){ res.climbErr = e.message; if(area === res){ renderArea(); $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="warn">Elevation gain failed: ' + esc(e.message) + '</li>'); } });
       if(!st.fromArea){ var first = res.trails.filter(function(t){return t.run && passesFilter(t);})[0]; if(first){ st.fromArea = true; showTrailQuiet(first); } }
     }

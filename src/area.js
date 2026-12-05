@@ -179,7 +179,7 @@
           lat: rep.lat, lon: rep.lon, distMi: distMi(origin.lat, origin.lon, rep.lat, rep.lon),
           ways: w.map(function (x) { return x.id; }), surface: surface, highway: highway,
           lengthMi: lenKnown ? lenM / (MI_KM * 1000) : null, lengthPartial: lenKnown > 0 && lenKnown < w.length,
-          paths: thinPaths(w.map(function (x) { return x.pts; }).filter(function (p) { return p && p.length > 1; }), 100),
+          paths: thinPaths(w.map(function (x) { return x.pts; }).filter(function (p) { return p && p.length > 1; }), 50),
           slab: surface === 'rock' || surface === 'bare_rock', part: groups[key].length > 1 ? gi + 1 : null
         });
       });

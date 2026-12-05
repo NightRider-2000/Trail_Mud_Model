@@ -197,6 +197,37 @@ async function open(browser, mode, url) {
     await pg.close(); srv.close();
   }
 
+  // 6. Elevation rate limit: the first climb call answers "limit exceeded"; the page waits and retries.
+  {
+    const pg = await b.newPage(); const log = []; let limited = 0;
+    const base = router('ok', log);
+    await pg.route('**/*', r => {
+      const u = r.request().url();
+      if (u.includes('/v1/elevation') && new URL(u).searchParams.get('latitude').split(',').length !== 5 && limited++ === 0)
+        return r.fulfill({ status: 429, body: '{"error":true,"reason":"Minutely API request limit exceeded. Please try again in one minute."}', contentType: 'application/json' });
+      return base(r);
+    });
+    await pg.addInitScript(() => { Object.defineProperty(window, 'TrailLive', { configurable: true, set(v) { v.retryMs = 200; v.gapMs = 0; Object.defineProperty(window, 'TrailLive', { value: v, writable: true }); } }); });
+    const http = require('http');
+    // Serve the page with a trail index that has sample points, so climb calls happen.
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'twm-'));
+    fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
+    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements.map(e => Object.assign(e, { len: 800, pts: [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon]] })), tiles = {};
+    els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
+    fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
+    const counts = {}; Object.keys(tiles).forEach(k => { counts[k] = tiles[k].length; fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: [] })); });
+    fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [33, -85, 37, -75] }], tiles: counts }));
+    const srv = http.createServer((req, res) => { const f = path.join(dir, req.url.split('?')[0]); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); } res.writeHead(200); fs.createReadStream(f).pipe(res); }).listen(0);
+    await pg.route('http://localhost:*/**', r => r.continue());
+    await pg.goto('http://localhost:' + srv.address().port + '/index.html?zip=28712');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
+    await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
+    const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
+    assert(limited >= 2 && climbs.every(x => / ft$/.test(x)), limited + ' ' + climbs.join('|'));
+    ok('elevation rate limit: waits and retries, then fills every row');
+    await pg.close(); srv.close();
+  }
+
   // 4. Bad zip code.
   {
     const { pg, log } = await open(b, 'ok', '');

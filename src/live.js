@@ -173,7 +173,11 @@
 
   // Elevation gain per trail from the sample points along its mapped lines. 100 elevations per call.
   // trails: [{id, paths}] -> {id: {up, down, climbFt}}. Trails without paths are skipped.
-  function climb(trails) {
+  // Open-Meteo limits calls per minute (a call with many coordinates counts as several), so calls are spaced
+  // 1 s apart and a "limit exceeded" answer waits a minute and retries, up to twice. onPart(out) is called after
+  // each call so the table can fill in as results arrive.
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function climb(trails, onPart) {
     var out = {}, jobs = [];
     trails.forEach(function (t) {
       if (!t.paths || !t.paths.length) return;
@@ -190,11 +194,20 @@
     return calls.reduce(function (pr, call) {
       return pr.then(function () {
         var pts = []; call.forEach(function (j) { pts = pts.concat(j.flat); });
-        return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
-          if (!r.ok) throw new Error('Elevation: ' + errText(r));
-          var e = T.parseElevation(r.text), i = 0;
-          call.forEach(function (j) { var v = T.climbFrom(j.t.paths, e.slice(i, i + j.flat.length)); i += j.flat.length; out[j.t.id] = v; cacheSet(j.key, v); });
-        });
+        var tries = 0;
+        var go = function () {
+          return fetchText(T.elevationUrl(pts), null, 15000).then(function (r) {
+            if (!r.ok) {
+              var why = errText(r);
+              if ((r.status === 429 || /limit/i.test(why)) && tries++ < 2) { if (onPart) onPart(out, 'waiting'); return sleep(api.retryMs).then(go); }
+              throw new Error('Elevation: ' + why);
+            }
+            var e = T.parseElevation(r.text), i = 0;
+            call.forEach(function (j) { var v = T.climbFrom(j.t.paths, e.slice(i, i + j.flat.length)); i += j.flat.length; out[j.t.id] = v; cacheSet(j.key, v); });
+            if (onPart) onPart(out);
+          });
+        };
+        return go().then(function () { return sleep(api.gapMs); });
       });
     }, Promise.resolve()).then(function () { return out; });
   }
@@ -278,7 +291,7 @@
     });
   }
 
-  root.TrailLive = { fetchText: fetchText, zip: zip, trails: trails, weather: weather, soil: soil, terrain: terrain, soilGrids: soilGrids,
+  var api = root.TrailLive = { retryMs: 61000, gapMs: 1000, fetchText: fetchText, zip: zip, trails: trails, weather: weather, soil: soil, terrain: terrain, soilGrids: soilGrids,
     weatherOne: weatherOne, findTrails: findTrails, climb: climb, clearCache: clearCache, TTL: TTL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailLive;
 })(typeof window !== 'undefined' ? window : globalThis);
