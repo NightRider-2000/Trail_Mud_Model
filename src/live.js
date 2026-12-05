@@ -73,7 +73,7 @@
       })).then(function (parts) {
         var els = [].concat.apply([], parts);
         var edge = T.circleLeavesCover(lat, lon, radiusMi, ix.covered);
-        return { elements: els, osmBase: ix.built, server: 'trail index built ' + ix.built.slice(0, 10) + ' from Geofabrik extracts (' + ix.covered.map(function (c) { return c.name; }).join(', ') + ')', edge: edge };
+        return { elements: els, osmBase: null, server: 'trail index built ' + ix.built.slice(0, 10) + ' from Geofabrik extracts (' + ix.covered.map(function (c) { return c.name; }).join(', ') + ')', edge: edge };
       });
     });
   }
