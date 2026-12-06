@@ -234,6 +234,93 @@
     return { past2: sum(nowDay - 2, nowDay), today: sum(nowDay, nowDay + 1), past7: sum(nowDay - 7, nowDay), next2: sum(nowDay + 1, nowDay + 3) };
   }
 
+  // ---------- measured rain (National Weather Service airport gauges) ----------
+  // Weather models miss real rain badly on some days (Greenville, 2026-12-04: model 0.14 in, two airport gauges
+  // 0.41 and 0.48 in). For past days the page uses hourly rain from the nearest automated airport station.
+  var NWS = 'https://api.weather.gov/';
+  function nwsStationsUrl(lat, lon) { return NWS + 'points/' + (+lat).toFixed(4) + ',' + (+lon).toFixed(4) + '/stations'; }
+  function nwsObsUrl(id, startIso) {
+    if (!/^[A-Z0-9]{3,5}$/.test(id)) throw new Error('bad station id');
+    return NWS + 'stations/' + id + '/observations?start=' + encodeURIComponent(startIso) + '&limit=500';
+  }
+  function parseNwsStations(text) {
+    var o = JSON.parse(text);
+    return ((o && o.features) || []).map(function (f) {
+      var c = f.geometry && f.geometry.coordinates, p = f.properties || {};
+      return c ? { id: p.stationIdentifier, name: p.name, lat: c[1], lon: c[0], elevM: p.elevation && p.elevation.value } : null;
+    }).filter(function (x) { return x && x.id; });
+  }
+  // Observation features -> hourly rain and daily totals in the location's local time.
+  // Hourly rain is the rain group of the station's routine report, sent between minute 45 and 59.
+  // When several reports fall in that window the largest is kept (later special reports only count rain since the
+  // routine one). An hour counts as measured only if that report comes from an automated station with a rain gauge
+  // ("AO2") and does not say the gauge is out ("PNO"); a missing rain value in such a report means no rain.
+  function gaugeHours(features) {
+    var hours = {};
+    (features || []).forEach(function (f) {
+      var p = f.properties || {}, t = Date.parse(p.timestamp);
+      if (isNaN(t)) return;
+      var m = new Date(t).getUTCMinutes();
+      if (m < 45) return;
+      var raw = p.rawMessage || '';
+      if (!/\bAO2\b/.test(raw) || /\bPNO\b/.test(raw)) return;
+      // Rain group "Pnnnn" in the remarks, hundredths of an inch. Read from the report text because the parsed
+      // precipitationLastHour field is sometimes empty when the report has the group (seen at KGMU, 2026-12-05 02:53Z).
+      var rm = raw.split(' RMK ')[1] || '', pm = /(?:^| )P(\d{4})(?= |$)/.exec(rm);
+      var v = pm ? +pm[1] / 100 : 0;
+      var hourEnd = Math.ceil(t / 3600000) * 3600000; // report at 18:53 covers the hour ending 19:00
+      if (!(hourEnd in hours) || v > hours[hourEnd]) hours[hourEnd] = v;
+    });
+    return hours;
+  }
+  // {hourEnd ms: inches} -> {local date: {rain, hours, wet, first}}
+  function gaugeDaysFromHours(hours, utcOffsetSec) {
+    var days = {};
+    Object.keys(hours).forEach(function (k) {
+      var local = new Date(+k - 1 + (utcOffsetSec || 0) * 1000); // the hour's own day: 00:00 belongs to the day before
+      var d = local.toISOString().slice(0, 10), h = local.getUTCHours();
+      var e = days[d] = days[d] || { rain: 0, hours: 0, wet: 0, first: null };
+      e.rain += hours[k]; e.hours++;
+      if (hours[k] >= 0.005) { e.wet++; if (e.first == null || h < e.first) e.first = h; }
+    });
+    Object.keys(days).forEach(function (d) { days[d].rain = Math.round(days[d].rain * 100) / 100; });
+    return days;
+  }
+  function gaugeDays(features, utcOffsetSec) { return gaugeDaysFromHours(gaugeHours(features), utcOffsetSec); }
+  var GAUGE_MAX_MI = 25, GAUGE_MIN_HOURS = 20;
+  // Nearest station within maxMi that has measured days. gauges: [{id, name, lat, lon, days}]
+  function pickGauge(lat, lon, gauges, maxMi) {
+    var best = null;
+    (gauges || []).forEach(function (g) {
+      if (!g.days || !Object.keys(g.days).length) return;
+      var d = distMi(lat, lon, g.lat, g.lon);
+      if (d <= (maxMi || GAUGE_MAX_MI) && (!best || d < best.distMi)) best = { id: g.id, name: g.name, lat: g.lat, lon: g.lon, distMi: d, days: g.days };
+    });
+    return best;
+  }
+  function addDays(dateStr, n) { var t = new Date(dateStr + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+  // Replaces model rain with gauge rain on past days that were measured for at least GAUGE_MIN_HOURS hours.
+  // Today: the larger of the model's whole-day rain and the gauge's rain so far. Returns what was used.
+  function applyGauge(p, gauge) {
+    var used = { id: gauge.id, name: gauge.name, distMi: gauge.distMi, days: 0, model: 0, modelPast2: 0 };
+    p.days.forEach(function (day, i) {
+      if (i > p.nowDay) return;
+      var date = addDays(p.startDate, i), g = gauge.days[date];
+      var inLast2 = i >= p.nowDay - 2 && i < p.nowDay;
+      if (inLast2) used.modelPast2 += day.rain;
+      if (i === p.nowDay) {
+        if (g && g.rain > day.rain) { day.rain = g.rain; if (g.wet) { day.rh = Math.max(day.rh, g.wet); day.rs = g.first; } }
+        return;
+      }
+      if (!g || g.hours < GAUGE_MIN_HOURS) { used.model++; return; }
+      day.rain = g.rain;
+      if (g.rain >= 0.005) { day.rh = Math.max(1, g.wet); day.rs = g.first; } else { day.rs = 0; day.rh = 1; }
+      used.days++;
+    });
+    used.modelPast2 = Math.round(used.modelPast2 * 100) / 100;
+    return used;
+  }
+
   // ---------- soil (USDA Soil Data Access) ----------
   var SDA_URL = 'https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest';
   // One query for many points: for each point, the map unit under it, that unit's largest component, and that
@@ -310,6 +397,7 @@
     opts = opts || {};
     var ln = localNow(wx, opts.nowMs);
     var p = A.parseOpenMeteo(JSON.stringify(wx), ln.date, ln.hour, { back: 7, span: 14 });
+    var g = opts.gauges ? pickGauge(trail.lat, trail.lon, opts.gauges) : null, gaugeUsed = g ? applyGauge(p, g) : null;
     var st = { soil: soil && soil.preset ? soil.preset : 'loam', soilFrom: soil && soil.preset ? 'survey' : 'assumed',
       canopy: opts.canopy || 'mixed', aspect: terrain ? terrain.aspect : 'flat', subsoil: 'free',
       surface: trail.slab ? 'slab' : 'tread', antecedent: 'normal', startDate: p.startDate, days: p.days,
@@ -317,7 +405,7 @@
       z: terrain && terrain.elev != null ? terrain.elev : (wx.elevation != null ? wx.elevation : 700),
       slope: terrain ? Math.min(35, terrain.slopeDeg) : null };
     var cfg = A.buildCfg(st), sim = M.simulate(cfg), v = A.verdict(st, cfg, sim);
-    return { st: st, cfg: cfg, sim: sim, v: v, rain: rainSummary(p.days, p.nowDay), defaults: p.defaults };
+    return { st: st, cfg: cfg, sim: sim, v: v, rain: rainSummary(p.days, p.nowDay), defaults: p.defaults, gauge: gaugeUsed };
   }
 
   // 1-degree tile keys ("35_-83") that a circle of radiusMi around a point touches.
@@ -365,6 +453,7 @@
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
     nearestPlace: nearestPlace, OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
+    nwsStationsUrl: nwsStationsUrl, nwsObsUrl: nwsObsUrl, parseNwsStations: parseNwsStations, gaugeDays: gaugeDays, gaugeHours: gaugeHours, gaugeDaysFromHours: gaugeDaysFromHours, pickGauge: pickGauge, applyGauge: applyGauge, GAUGE_MAX_MI: GAUGE_MAX_MI,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
     evaluate: evaluate, chunk: chunk, samplePath: samplePath, thinPaths: thinPaths, climbFrom: climbFrom, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };

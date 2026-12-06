@@ -506,7 +506,7 @@ $('liveRefresh').addEventListener('click', function(){ L.clearCache(); liveLoad(
 
 // ---------- trails near a zip code ----------
 var area = null, sortKey = 'dist';
-var STEP_ORDER = ['zip','trails','weather','soil','terrain'];
+var STEP_ORDER = ['zip','trails','weather','rain','soil','terrain'];
 function renderSteps(steps){
   $('srcSteps').innerHTML = STEP_ORDER.filter(function(k){return steps[k];}).map(function(k){ return '<li data-s="'+steps[k].state+'">'+esc(steps[k].text)+'</li>'; }).join('');
 }
@@ -581,17 +581,25 @@ function renderArea(){
       '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.climbSkipped ? 'not looked up' : (t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown'))+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
-      '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in':'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
+      '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in'+rainSrc(r):'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
       '<td>'+soil+'</td><td>'+ter+'</td><td><button type="button" data-id="'+t.id+'">Details</button></td></tr>';
   }).join('');
   $('trailWrap').hidden = !shown.length;
+}
+function rainSrc(r){
+  var g = r.gauge;
+  if(!g || !g.days) return '<small>weather model estimate</small>';
+  return '<small title="'+esc(g.name||'')+'">gauge '+esc(g.id)+', '+g.distMi.toFixed(0)+' mi'+(g.model?' ('+g.model+' day'+(g.model>1?'s':'')+' model)':'')+'</small>';
 }
 function showTrail(t){
   if(!t || !t.run) return;
   st = Object.assign({}, t.run.st, {days: t.run.st.days.map(function(r){return Object.assign({}, r);}), net:null, preset:null,
     where: t.name + (t.town ? ' near ' + t.town.label : '') + ' · ' + T.levelText(t) + (t.lengthMi != null ? ' · ' + t.lengthMi.toFixed(1) + ' mi long' : '') + ' · ' + t.distMi.toFixed(1) + ' mi from ' + area.origin.zip});
   st.liveNote = (t.soil ? '' : 'No soil survey data at this trail point, so the soil is an assumed loam. ') + 'Tree cover is your setting for the list (' + M.CANOPY[st.canopy].label.toLowerCase() + '), not a measurement.';
-  $('presetNote').textContent = 'Live data from Open-Meteo for the weather area around this trail: 7 past days (weather-model estimates, not rain gauges) and 7 forecast days.';
+  var gu = t.run.gauge;
+  $('presetNote').textContent = 'Live data for the area around this trail: 7 forecast days from Open-Meteo (weather models), and 7 past days ' +
+    (gu && gu.days ? 'with rain measured at the ' + (gu.name || gu.id) + ' gauge (' + gu.id + ', ' + gu.distMi.toFixed(0) + ' mi away; the weather model said ' + gu.modelPast2.toFixed(2) + ' in for the last 2 days)' + (gu.model ? '; ' + gu.model + ' past day' + (gu.model > 1 ? 's' : '') + ' with missing gauge reports use the model' : '') + '.'
+      : 'from the weather model, because no airport rain gauge is within ' + T.GAUGE_MAX_MI + ' miles (model rain can miss real rain).');
   Array.prototype.forEach.call($('presets').children, function(b){ b.setAttribute('aria-pressed','false'); });
   var wx = area.wx[t.cell];
   setMsg('omMsg', 'Forecast fetched at ' + fmtTime(wx._fetched) + ' from Open-Meteo for the area centered at ' + area.cells.filter(function(c){return c.key===t.cell;})[0].key + '.', 'good');

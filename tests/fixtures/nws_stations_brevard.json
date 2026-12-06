@@ -1,0 +1,107 @@
+{
+"_note": "Real api.weather.gov /points/35.2208,-82.7404/stations, first 6 stations, trimmed fields, captured 2026-12-06.",
+"features": [
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-82.5375,
+35.43194
+]
+},
+"properties": {
+"stationIdentifier": "KAVL",
+"name": "Asheville, Asheville Regional Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 659.892
+}
+}
+},
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-83.2071,
+35.3159
+]
+},
+"properties": {
+"stationIdentifier": "K24A",
+"name": "Jackson County Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 870.8136
+}
+}
+},
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-82.70289,
+34.80997
+]
+},
+"properties": {
+"stationIdentifier": "KLQK",
+"name": "Pickens County Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 309.0672
+}
+}
+},
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-82.35004,
+34.84873
+]
+},
+"properties": {
+"stationIdentifier": "KGMU",
+"name": "Greenville Downtown Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 307.848
+}
+}
+},
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-82.21255,
+34.90611
+]
+},
+"properties": {
+"stationIdentifier": "KGSP",
+"name": "Greenville Spartanburg International Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 291.084
+}
+}
+},
+{
+"geometry": {
+"type": "Point",
+"coordinates": [
+-83.41497,
+35.22277
+]
+},
+"properties": {
+"stationIdentifier": "K1A5",
+"name": "Macon County Airport",
+"elevation": {
+"unitCode": "wmoUnit:m",
+"value": 609.9048
+}
+}
+}
+]
+}

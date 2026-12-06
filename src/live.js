@@ -130,6 +130,52 @@
     }, Promise.resolve([]));
   }
 
+  // Measured rain: nearest National Weather Service airport stations to each weather area.
+  // Returns [{id, name, lat, lon, hours}] for stations that answered; hours as from TrailArea.gaugeHours.
+  function gauges(origin, radiusMi, cells) {
+    var NWS = 'https://api.weather.gov/';
+    var key = 'nwsst:' + origin.lat.toFixed(2) + ',' + origin.lon.toFixed(2), c = cacheGet(key, 30 * DAY);
+    var list = c ? Promise.resolve(c.v) : fetchText(T.nwsStationsUrl(origin.lat, origin.lon), null, 15000).then(function (r) {
+      if (!r.ok) throw new Error('weather.gov stations: ' + errText(r));
+      var v = T.parseNwsStations(r.text); cacheSet(key, v); return v;
+    });
+    var start = new Date(Date.now() - 9 * DAY).toISOString().slice(0, 13) + ':00:00Z';
+    function obs(st) {
+      var k = 'nwsobs:' + st.id, c2 = cacheGet(k, HOUR);
+      if (c2) return Promise.resolve(c2.v);
+      var feats = [];
+      function page(url, n) {
+        return fetchRetry(url, null, 20000).then(function (r) {
+          if (!r.ok) throw new Error(st.id + ' ' + errText(r));
+          var o = JSON.parse(r.text), f = o.features || [];
+          feats = feats.concat(f);
+          var next = o.pagination && o.pagination.next, oldest = f.length ? Date.parse(f[f.length - 1].properties.timestamp) : 0;
+          if (next && next.indexOf(NWS) === 0 && f.length && oldest > Date.parse(start) && n < 6) return page(next, n + 1);
+        });
+      }
+      return page(T.nwsObsUrl(st.id, start), 1).then(function () { var h = T.gaugeHours(feats); cacheSet(k, h); return h; });
+    }
+    return list.then(function (stations) {
+      var near = stations.filter(function (s) { return T.distMi(origin.lat, origin.lon, s.lat, s.lon) <= radiusMi + T.GAUGE_MAX_MI; });
+      var pick = {};
+      cells.forEach(function (cell) {
+        near.map(function (s) { return { s: s, d: T.distMi(cell.lat, cell.lon, s.lat, s.lon) }; })
+          .filter(function (x) { return x.d <= T.GAUGE_MAX_MI; }).sort(function (a, b) { return a.d - b.d; })
+          .slice(0, 2).forEach(function (x) { pick[x.s.id] = x.s; });
+      });
+      var want = Object.keys(pick).map(function (k) { return pick[k]; })
+        .sort(function (a, b) { return T.distMi(origin.lat, origin.lon, a.lat, a.lon) - T.distMi(origin.lat, origin.lon, b.lat, b.lon); }).slice(0, 20);
+      var out = [], failed = [];
+      var queue = want.slice();
+      function worker() {
+        var st = queue.shift(); if (!st) return Promise.resolve();
+        return obs(st).then(function (h) { out.push({ id: st.id, name: st.name, lat: st.lat, lon: st.lon, hours: h }); },
+          function () { failed.push(st.id); }).then(worker);
+      }
+      return Promise.all([worker(), worker(), worker(), worker()]).then(function () { return { stations: out, failed: failed, tried: want.length }; });
+    });
+  }
+
   // points: [{id, lat, lon}] -> {id: soil}. Batches of 40 points per query. Per-point cache.
   function soil(points) {
     var out = {}, need = [];
@@ -265,6 +311,14 @@
       res.cells = cells;
       var pts = res.trails.map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
       step('weather', 'run', 'Getting past 7 days and next 7 days of weather for ' + cells.length + ' areas from Open-Meteo…');
+      step('rain', 'run', 'Getting measured rain for the past 7 days from National Weather Service airport gauges…');
+      var pg = gauges(res.origin, opts.radiusMi, cells).then(function (g) {
+        res.gauges = g.stations;
+        var n = g.stations.filter(function (x) { return Object.keys(x.hours).length; }).length;
+        step('rain', n ? 'ok' : 'warn', n ? n + ' National Weather Service airport gauges (within ' + T.GAUGE_MAX_MI + ' miles of a trail) give measured rain for past days' +
+          (g.failed.length ? '; ' + g.failed.length + ' did not answer' : '') + '. Trails with no gauge nearby use the weather model.' :
+          'No airport gauge answered. Past rain is the weather model estimate, which can miss real rain.');
+      }, function (e) { res.gauges = []; step('rain', 'warn', 'Rain gauges failed (' + e.message + '). Past rain is the weather model estimate, which can miss real rain.'); });
       step('soil', 'run', 'Looking up the USDA soil survey at ' + pts.length + ' trail points…');
       var needTer = res.trails.filter(function (t) { return !t.terrain; }).map(function (t) { return { id: t.id, lat: t.lat, lon: t.lon }; });
       step('terrain', 'run', 'Getting elevation around ' + needTer.length + ' trail points…');
@@ -272,7 +326,7 @@
         var byCell = {}; cells.forEach(function (c, i) { byCell[c.key] = locs[i]; });
         res.wx = byCell;
         var f = locs.length ? Math.min.apply(null, locs.map(function (l) { return l._fetched; })) : Date.now();
-        step('weather', 'ok', cells.length + ' weather areas from Open-Meteo, fetched ' + new Date(f).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. Past days are weather-model estimates, not rain gauges.');
+        step('weather', 'ok', cells.length + ' weather areas from Open-Meteo, fetched ' + new Date(f).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
       }, function (e) { step('weather', 'err', 'Weather failed: ' + e.message); throw e; });
       var ps = soil(pts).then(function (s) {
         res.soil = s; var n = Object.keys(s).filter(function (k) { return s[k]; }).length;
@@ -284,11 +338,13 @@
         res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; });
         step('terrain', 'ok', 'Slope and facing direction for ' + Object.keys(res.terrain).length + ' trails (' + (pre ? pre + ' from the trail index' + (needTer.length ? ', ' : '') : '') + (needTer.length ? needTer.length + ' from the Open-Meteo elevation service' : '') + '; Copernicus 90 m elevation model).');
       }, function (e) { res.terrain = {}; res.trails.forEach(function (x) { if (x.terrain) res.terrain[x.id] = x.terrain; }); step('terrain', 'warn', 'Elevation failed (' + e.message + '). Trails are treated as flat.'); });
-      return Promise.all([pw, ps, pt]).then(function () {
+      return Promise.all([pw, ps, pt, pg]).then(function () {
+        var off = null; Object.keys(res.wx).some(function (k) { off = res.wx[k].utc_offset_seconds; return off != null; });
+        var gs = (res.gauges || []).map(function (g) { return { id: g.id, name: g.name, lat: g.lat, lon: g.lon, days: T.gaugeDaysFromHours(g.hours, off || 0) }; });
         res.trails.forEach(function (t) {
           var wx = res.wx[t.cell];
           if (!wx) { t.err = 'No weather for this area'; return; }
-          try { t.run = T.evaluate(t, wx, res.soil[t.id], res.terrain[t.id], { canopy: opts.canopy }); t.soil = res.soil[t.id]; t.terrain = res.terrain[t.id]; }
+          try { t.run = T.evaluate(t, wx, res.soil[t.id], res.terrain[t.id], { canopy: opts.canopy, gauges: gs }); t.soil = res.soil[t.id]; t.terrain = res.terrain[t.id]; }
           catch (e) { t.err = e.message; }
         });
         return res;
@@ -299,7 +355,7 @@
     });
   }
 
-  var api = root.TrailLive = { retryMs: 61000, gapMs: 1000, fetchText: fetchText, zip: zip, trails: trails, weather: weather, soil: soil, terrain: terrain, soilGrids: soilGrids,
+  var api = root.TrailLive = { retryMs: 61000, gapMs: 1000, fetchText: fetchText, zip: zip, trails: trails, weather: weather, gauges: gauges, soil: soil, terrain: terrain, soilGrids: soilGrids,
     weatherOne: weatherOne, findTrails: findTrails, climb: climb, clearCache: clearCache, TTL: TTL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailLive;
 })(typeof window !== 'undefined' ? window : globalThis);

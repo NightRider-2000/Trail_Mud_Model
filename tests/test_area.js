@@ -157,4 +157,26 @@ ok('sample points and elevation gain', () => {
   const g = T.groupTrails(T.parseOverpass(fx('overpass_geom_synthetic.json')).elements, { lat: 35.2, lon: -82.6 }, 60, {});
   assert.strictEqual(g.trails.find(t => t.name === 'Test Trail').paths.length, 2);
 });
+ok('measured rain from airport gauges', () => {
+  // Real KGMU reports for 2026-12-04 (Eastern time). Hourly rain groups P0007 P0016 P0018 P0001 and P0014 (21:53 local).
+  // The 6-hour group 60042 at 23:53Z (0.42 in, 18Z to 00Z) matches the first four.
+  const f = JSON.parse(fx('nws_obs_kgmu_2026-12-04.json')).features;
+  const d = T.gaugeDays(f, -18000)['2026-12-04'];
+  assert.strictEqual(d.rain, 0.56);
+  assert.strictEqual(d.hours, 21, 'one hour with the gauge out (PNO) and two hours without a routine report are not counted');
+  assert.deepStrictEqual([d.wet, d.first], [5, 14]);
+  const st = T.parseNwsStations(fx('nws_stations_brevard.json'));
+  assert.strictEqual(st.length, 6); assert.deepStrictEqual([st[3].id, +st[3].lat.toFixed(2)], ['KGMU', 34.85]);
+  assert.throws(() => T.nwsObsUrl('K GMU', 'x'), /bad station/);
+  // Gauge rain replaces model rain on measured past days only.
+  const days = [0, 1, 2].map(() => ({ rain: 0.14, rs: 10, rh: 3 }));
+  const p = { startDate: '2026-12-03', days, nowDay: 2 };
+  const g = T.pickGauge(34.85, -82.4, [{ id: 'KGMU', name: 'x', lat: 34.85, lon: -82.35, days: { '2026-12-04': d, '2026-12-05': { rain: 0.06, hours: 5, wet: 1, first: 3 } } }]);
+  assert(g && g.distMi < 3);
+  const u = T.applyGauge(p, g);
+  assert.deepStrictEqual(days.map(x => x.rain), [0.14, 0.56, 0.14], 'Dec 3 has no gauge data; today keeps the larger model value');
+  assert.deepStrictEqual([days[1].rs, days[1].rh], [14, 5]);
+  assert.deepStrictEqual([u.days, u.model, u.modelPast2], [1, 1, 0.28]);
+  assert.strictEqual(T.pickGauge(36, -82.35, [g]), null, 'no gauge within 25 miles');
+});
 console.log(n, 'tests passed');

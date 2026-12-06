@@ -37,6 +37,8 @@ function router(mode, log) {
       return json(r, JSON.stringify({ Table: [t[0]].concat(ids.map((id, i) => [id].concat(t[1 + (i % 3)].slice(1)))) }));
     }
     if (u.includes('soilgrids')) return json(r, FX('soilgrids_dupont.json'));
+    if (u.includes('api.weather.gov/points/')) return json(r, FX('nws_stations_brevard.json'));
+    if (u.includes('api.weather.gov/stations/')) return json(r, u.includes('/KGMU/') ? FX('nws_obs_kgmu_2026-12-04.json') : '{"features":[]}');
     return r.abort(); // fonts and anything else
   };
 }
@@ -60,6 +62,8 @@ async function open(browser, mode, url) {
     const steps = await pg.innerText('#srcSteps');
     assert(/Brevard, NC/.test(steps) && /19 trails from OpenStreetMap/.test(steps), steps);
     assert(/soil survey texture for 19 of 19/.test(steps), steps);
+    assert(/National Weather Service airport gauges/.test(steps), steps);
+    assert(/gauge K|weather model estimate/.test(await pg.innerText('#trailTable')), 'rain cell names its source');
     const rows = await pg.locator('#trailTable tbody tr').count(); assert.strictEqual(rows, 18);
     assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by the default filter');
     assert(/Showing 18 of 19 trails/.test(await pg.innerText('#areaSummary')));
