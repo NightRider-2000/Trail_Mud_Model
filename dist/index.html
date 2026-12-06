@@ -1136,12 +1136,16 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       if (isNaN(t)) return;
       var m = new Date(t).getUTCMinutes();
       if (m < 45) return;
-      var raw = p.rawMessage || '';
-      if (!/\bAO2\b/.test(raw) || /\bPNO\b/.test(raw)) return;
-      // Rain group "Pnnnn" in the remarks, hundredths of an inch. Read from the report text because the parsed
-      // precipitationLastHour field is sometimes empty when the report has the group (seen at KGMU, 2026-12-05 02:53Z).
-      var rm = raw.split(' RMK ')[1] || '', pm = /(?:^| )P(\d{4})(?= |$)/.exec(rm);
-      var v = pm ? +pm[1] / 100 : 0;
+      var raw = p.rawMessage || '', pl = p.precipitationLastHour, v;
+      if (raw) {
+        if (!/\bAO2\b/.test(raw) || /\bPNO\b/.test(raw)) return;
+        // Rain group "Pnnnn" in the remarks, hundredths of an inch. Read from the report text because the parsed
+        // precipitationLastHour field is sometimes empty when the report has the group (seen at KGMU, 2026-12-05 02:53Z).
+        var rm = raw.split(' RMK ')[1] || '', pm = /(?:^| )P(\d{4})(?= |$)/.exec(rm);
+        v = pm ? +pm[1] / 100 : 0;
+      } else if (pl && pl.value != null) {
+        v = pl.value / 25.4; // some routine reports come without their text but with the parsed value
+      } else return;
       var hourEnd = Math.ceil(t / 3600000) * 3600000; // report at 18:53 covers the hour ending 19:00
       if (!(hourEnd in hours) || v > hours[hourEnd]) hours[hourEnd] = v;
     });
@@ -1161,7 +1165,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     return days;
   }
   function gaugeDays(features, utcOffsetSec) { return gaugeDaysFromHours(gaugeHours(features), utcOffsetSec); }
-  var GAUGE_MAX_MI = 25, GAUGE_MIN_HOURS = 20;
+  var GAUGE_MAX_MI = 25, GAUGE_MIN_HOURS = 12, GAUGE_FULL_HOURS = 20;
   // Nearest station within maxMi that has measured days. gauges: [{id, name, lat, lon, days}]
   function pickGauge(lat, lon, gauges, maxMi) {
     var best = null;
@@ -1173,7 +1177,10 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     return best;
   }
   function addDays(dateStr, n) { var t = new Date(dateStr + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
-  // Replaces model rain with gauge rain on past days that were measured for at least GAUGE_MIN_HOURS hours.
+  // Replaces model rain with gauge rain on past days with at least GAUGE_MIN_HOURS reported hours. The weather
+  // service feed drops some routine reports (seen: 6 to 12 a day missing on dry days near Greenville, 2026-11-29 to
+  // 12-05), and a missing hour could have had rain, so a day with fewer than GAUGE_FULL_HOURS hours takes the larger of
+  // gauge and model.
   // Today: the larger of the model's whole-day rain and the gauge's rain so far. Returns what was used.
   function applyGauge(p, gauge) {
     var used = { id: gauge.id, name: gauge.name, distMi: gauge.distMi, days: 0, model: 0, modelPast2: 0 };
@@ -1187,6 +1194,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
         return;
       }
       if (!g || g.hours < GAUGE_MIN_HOURS) { used.model++; return; }
+      if (g.hours < GAUGE_FULL_HOURS && day.rain > g.rain) { used.days++; used.partial = (used.partial || 0) + 1; return; }
       day.rain = g.rain;
       if (g.rain >= 0.005) { day.rh = Math.max(1, g.wet); day.rs = g.first; } else { day.rs = 0; day.rh = 1; }
       used.days++;

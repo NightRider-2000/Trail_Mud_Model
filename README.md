@@ -36,7 +36,7 @@ It is a heuristic model checked against published wait-time rules of thumb. It i
    - **Distance from (zip)**: straight-line distance from the zip code's center point to the trail's evaluation point, not driving distance.
    - **Now**: model damage risk at the current hour (low below 0.25, moderate to 0.6, high above, or frozen / thawing).
    - **Plan on**: the later of the model's low-risk time and the early end of the rule-of-thumb window. Under it, the model time and the rule time separately.
-   - **Rain, last 2 days / Next 2 days**: inches from Open-Meteo. Past rain is a weather-model estimate for the grid cell, not a rain gauge.
+   - **Rain, last 2 days / Next 2 days**: inches. Past rain is measured at the nearest National Weather Service airport gauge within 25 miles when there is one (the cell names it, for example "gauge KGMU, 4 mi", and says how many past days fell back to the model); otherwise it is the Open-Meteo weather-model estimate. Next 2 days is always the Open-Meteo forecast.
    - **Soil**: texture from the USDA soil survey at the trail point (dominant soil component, top horizon), or "assumed loam" when the survey has no data there.
    - **Terrain**: gentle, rolling, hilly or steep, with slope percent and the direction the ground faces.
 5. **Details** loads a trail into the full model view below the table: verdict, hour-by-hour chart, the 14-day weather table (editable, so you can override past rain with a gauge reading), soil survey and SoilGrids side by side, and terrain. The nearest trail is loaded there automatically after each search.
@@ -56,10 +56,13 @@ trail index (data/trails, weekly) ─┤── falls back to live OpenStreetMap 
                      trails (one evaluation point each)
           ┌────────────────────────┼─────────────────────────┐
           ▼                        ▼                         ▼
- Open-Meteo forecast       USDA Soil Data Access      Open-Meteo elevation
- 7 past + 7 forecast days  soil texture per point     5 points per trail, 100 m apart
- one call per 50 areas     one query per 40 points    one call per 20 trails
+ Open-Meteo forecast       USDA Soil Data Access      slope and facing
+ 7 past + 7 forecast days  soil texture per point     (trail index; Open-Meteo
+ one call per 50 areas     one query per 40 points     elevation as fallback)
  (areas = 0.1° cells)
+ + weather.gov airport
+   gauges: measured past
+   rain, nearest within 25 mi
           └────────────────────────┼─────────────────────────┘
                                    ▼
                   model run per trail (hourly, 14 days)
@@ -75,6 +78,7 @@ Details:
 - **Trail length.** The sum of the lengths of the trail's segments, measured along their mapped lines. The trail index stores each segment's length when it is built; the live Overpass request asks for segment geometry (`out geom`) and the page measures it. Mapped lines are simplified, so lengths run a little short on twisty singletrack (answer confidence: medium). Segments that share a name are summed, so an out-and-back mapped as one line counts once, and a loop mapped as several pieces counts all of them.
 - **Evaluation point.** Each trail is evaluated at the segment center closest to the middle of all its segments. Long trails get one answer for their whole length.
 - **Weather areas.** Trails are grouped into 0.1-degree cells (about 11 km north-south, 9 km east-west at 35° N). Every trail in a cell uses the weather at the cell center. Open-Meteo's own model grid is about 3 to 11 km in the US, so this costs little accuracy and cuts the number of locations by 5 to 10 times.
+- **Measured rain.** In parallel the page asks the National Weather Service for the observation stations near the zip code, keeps up to the 2 nearest within 25 miles of each weather area (at most 20), and downloads about 7 days of their reports (4 at a time, a few pages each). Each trail then uses its nearest station within 25 miles for past rain. The status line says how many gauges answered.
 - **Model run.** The page builds 14 days (7 past, 7 forecast) of daily highs, lows, rain, rain hours, humidity, cloud and wind, starts the soil at "typical for this climate" 7 days ago, and runs the hourly model to the end of the forecast. The 7 past days let real rain set the starting wetness instead of a guess.
 
 ## Data sources and how often they update
@@ -83,7 +87,8 @@ Details:
 |---|---|---|---|
 | Zip code location | [Zippopotam.us](https://www.zippopotam.us/) | Static postal data; rarely changes (medium) | Free, no key. Returns one center point per zip code. |
 | Trails and ratings | [OpenStreetMap](https://www.openstreetmap.org/) | Edits appear on Overpass within minutes (high). The trail index here is rebuilt weekly from [Geofabrik](https://download.geofabrik.de/) extracts, which Geofabrik refreshes daily (high) | Volunteer-mapped. See [coverage](#trail-ratings-and-coverage). |
-| Past and forecast weather | [Open-Meteo forecast API](https://open-meteo.com/en/docs) | Open-Meteo states its US models (NOAA GFS and HRRR among them) update hourly to every few hours (medium-high) | `past_days=7` values are the weather model's own recent estimates, not rain-gauge readings. Free for non-commercial use, no key. |
+| Measured past rain | [National Weather Service API](https://www.weather.gov/documentation/services-web-api) station observations (automated airport stations, ASOS) | Hourly reports, available within minutes (high) | Hourly rain is read from each routine report's rain group (`Pnnnn`, hundredths of an inch) because the parsed rain field is sometimes empty. Reports marked `PNO` (gauge out) are skipped. Past days with at least 12 reported hours use the gauge; with 12 to 19 hours (the feed drops some reports) the larger of gauge and model; otherwise the model. Today uses the larger of the gauge so far and the model's whole day. Station list from `/points/{lat},{lon}/stations`, up to 2 nearest stations per weather area, at most 20 per search. Free, no key. |
+| Past and forecast weather | [Open-Meteo forecast API](https://open-meteo.com/en/docs) | Open-Meteo states its US models (NOAA GFS and HRRR among them) update hourly to every few hours (medium-high) | `past_days=7` values are the weather model's own recent estimates, not gauge readings, so past rain is replaced by gauge rain where available (above). Temperature, humidity, wind and cloud for past days still come from here. Free for non-commercial use, no key. |
 | Soil texture (default) | [USDA Soil Data Access](https://sdmdataaccess.sc.egov.usda.gov/) (the national soil survey database) | NRCS refreshes official soil survey data once a year (the Annual Soils Refresh, usually early autumn) (medium-high) | Mapped from field survey work; the better source. |
 | Soil texture (second opinion) | [ISRIC SoilGrids](https://www.isric.org/explore/soilgrids) | Static model release (SoilGrids 2.0, 2020); not updated regularly (medium) | Computer-made 250 m world map. Only used in the detail view, and shown next to the survey, because the service is labeled beta and is rate-limited. |
 | Elevation and slope | [Open-Meteo elevation API](https://open-meteo.com/en/docs/elevation-api) (Copernicus 90 m elevation model) | Static terrain data (high) | Used for slope, the direction the ground faces, and elevation. |
@@ -156,7 +161,8 @@ Typical miss: about a factor of 1.6. Known failures:
 - Clay dries far too fast.
 - Any rain above about 1 in gives about the same answer.
 - Rock slab mode ignores moss, lichen and frost.
-- Past rain is a weather-model estimate. Mountain thunderstorms can be badly placed by a model; override with a gauge reading in the day table if you have one.
+- Past rain comes from airport gauges, which sit in valleys and flat ground up to 25 miles from a trail. Mountain rain can differ a lot over that distance, and storms are often heavier on ridges. Where no gauge is near, past rain is the weather-model estimate, which can be badly off: on 2026-12-04 near Greenville the model gave 0.14 in while the Greenville Downtown gauge measured 0.56 in. You can still override any day in the day table.
+- The trail detail view opened from the table uses the same gauge rain. A detail view for a custom point or starter network (not from the table) still uses model rain only.
 
 The "sandy loam, summer, 1 in" row prints 37 in `tests/tune.js` and 38 in the page; the cause was not investigated (from the handoff).
 
@@ -234,4 +240,4 @@ OpenStreetMap is the only free, keyless, browser-callable trail source found. Ot
 
 ## License
 
-Code: PolyForm Noncommercial 1.0.0, see `LICENSE.md`. OpenStreetMap data is © OpenStreetMap contributors under the Open Database License. Weather data by Open-Meteo (CC BY 4.0). Soil data from the USDA Natural Resources Conservation Service and ISRIC SoilGrids (CC BY 4.0).
+Code: PolyForm Noncommercial 1.0.0, see `LICENSE.md`. OpenStreetMap data is © OpenStreetMap contributors under the Open Database License. Weather data by Open-Meteo (CC BY 4.0) and the US National Weather Service (public domain). Soil data from the USDA Natural Resources Conservation Service and ISRIC SoilGrids (CC BY 4.0).

@@ -171,12 +171,19 @@ ok('measured rain from airport gauges', () => {
   // Gauge rain replaces model rain on measured past days only.
   const days = [0, 1, 2].map(() => ({ rain: 0.14, rs: 10, rh: 3 }));
   const p = { startDate: '2026-12-03', days, nowDay: 2 };
-  const g = T.pickGauge(34.85, -82.4, [{ id: 'KGMU', name: 'x', lat: 34.85, lon: -82.35, days: { '2026-12-04': d, '2026-12-05': { rain: 0.06, hours: 5, wet: 1, first: 3 } } }]);
+  const g = T.pickGauge(34.85, -82.4, [{ id: 'KGMU', name: 'x', lat: 34.85, lon: -82.35, days: { '2026-12-04': d, '2026-12-05': { rain: 0.06, hours: 5, wet: 1, first: 3 }, '2026-12-03': { rain: 0, hours: 10, wet: 0, first: null } } }]);
   assert(g && g.distMi < 3);
   const u = T.applyGauge(p, g);
-  assert.deepStrictEqual(days.map(x => x.rain), [0.14, 0.56, 0.14], 'Dec 3 has no gauge data; today keeps the larger model value');
+  assert.deepStrictEqual(days.map(x => x.rain), [0.14, 0.56, 0.14], 'Dec 3 has too few gauge hours; today keeps the larger model value');
   assert.deepStrictEqual([days[1].rs, days[1].rh], [14, 5]);
   assert.deepStrictEqual([u.days, u.model, u.modelPast2], [1, 1, 0.28]);
   assert.strictEqual(T.pickGauge(36, -82.35, [g]), null, 'no gauge within 25 miles');
+  // A day with 12 to 19 reported hours keeps the model value when the model is wetter (missing hours may hide rain).
+  const d2 = [{ rain: 0.3, rs: 10, rh: 3 }, { rain: 0, rs: 0, rh: 1 }];
+  const u2 = T.applyGauge({ startDate: '2026-12-01', days: d2, nowDay: 1 }, { id: 'X', distMi: 1, days: { '2026-12-01': { rain: 0.1, hours: 15, wet: 1, first: 5 } } });
+  assert.deepStrictEqual([d2[0].rain, u2.days, u2.partial], [0.3, 1, 1]);
+  const d3 = [{ rain: 0.05, rs: 10, rh: 3 }, { rain: 0, rs: 0, rh: 1 }];
+  T.applyGauge({ startDate: '2026-12-01', days: d3, nowDay: 1 }, { id: 'X', distMi: 1, days: { '2026-12-01': { rain: 0.4, hours: 15, wet: 2, first: 5 } } });
+  assert.strictEqual(d3[0].rain, 0.4);
 });
 console.log(n, 'tests passed');
