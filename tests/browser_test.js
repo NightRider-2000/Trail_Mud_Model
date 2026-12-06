@@ -130,7 +130,7 @@ async function open(browser, mode, url) {
   {
     const http = require('http'), os = require('os');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
-    fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
+    fs.mkdirSync(path.join(dir, 'dist'), { recursive: true }); fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'dist', 'index.html'));
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
     els.forEach((e, i) => { e.len = 400 * (i + 1); e.up = 10 * i; e.down = 5 * i; e.el5 = [789, 787, 780, 795, 803]; const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
@@ -149,7 +149,7 @@ async function open(browser, mode, url) {
     const port = srv.address().port;
     const pg = await b.newPage(); const log = [];
     await pg.route('**/*', r => r.request().url().startsWith('http://localhost') ? r.continue() : router('ok', log)(r));
-    await pg.goto('http://localhost:' + port + '/index.html?zip=28712');
+    await pg.goto('http://localhost:' + port + '/dist/index.html?zip=28712');
     await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
     const steps = await pg.innerText('#srcSteps');
     assert(/trail index built 2026-12-05/.test(steps), steps);
@@ -219,7 +219,7 @@ async function open(browser, mode, url) {
     const http = require('http');
     // Serve the page with a trail index that has sample points, so climb calls happen.
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'twm-'));
-    fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'index.html'));
+    fs.mkdirSync(path.join(dir, 'dist'), { recursive: true }); fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'dist', 'index.html'));
     const els = JSON.parse(FX('overpass_subset_brevard.json')).elements.map(e => Object.assign(e, { len: 2000, pts: [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon]] })), tiles = {};
     els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
     fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
@@ -227,7 +227,7 @@ async function open(browser, mode, url) {
     fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [33, -85, 37, -75] }], tiles: counts }));
     const srv = http.createServer((req, res) => { const f = path.join(dir, req.url.split('?')[0]); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); } res.writeHead(200); fs.createReadStream(f).pipe(res); }).listen(0);
     await pg.route('http://localhost:*/**', r => r.continue());
-    await pg.goto('http://localhost:' + srv.address().port + '/index.html?zip=28712');
+    await pg.goto('http://localhost:' + srv.address().port + '/dist/index.html?zip=28712');
     await pg.waitForFunction(() => document.querySelector('#trailTable tbody') && /Showing/.test(document.getElementById('areaSummary').innerText), null, { timeout: 20000 });
     await pg.fill('#lenMin', '');
     await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });

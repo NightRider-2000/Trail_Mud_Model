@@ -60,9 +60,11 @@
     });
   }
 
-  // Trail index built weekly by .github/workflows/trail-index.yml and served next to the page (data/trails/).
+  // Trail index built weekly by .github/workflows/trail-index.yml. The page is dist/index.html and the index is
+  // data/trails/ at the repository root, so the path goes up one folder. Needs a web server (GitHub Pages or
+  // start.command); a page opened as a plain file cannot read other files.
   // Used first when the search point is inside a covered state; otherwise, or if it cannot be read, live Overpass.
-  var INDEX_BASE = 'data/trails/';
+  var INDEX_BASE = '../data/trails/';
   function indexTrails(lat, lon, radiusMi) {
     return fetchText(INDEX_BASE + 'index.json', null, 10000).then(function (r) {
       if (!r.ok) throw new Error('no trail index (HTTP ' + r.status + ')');

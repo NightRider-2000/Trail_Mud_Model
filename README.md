@@ -4,7 +4,7 @@ A single web page that estimates when mountain bike trails are dry enough to rid
 
 It is a heuristic model checked against published wait-time rules of thumb. It is **not** a measurement of any real trail, and its typical miss is about a factor of 1.6 (see [Accuracy and known failures](#accuracy-and-known-failures)).
 
-- Page: `dist/index.html` (one self-contained file). Hosted with GitHub Pages once Pages is turned on for this repository (see [Hosting](#hosting)).
+- Page: `dist/index.html` (one self-contained file). To run it from your own computer, double-click `start.command` (Mac). It can also be hosted with GitHub Pages (see [Hosting](#hosting)).
 - It runs automatically on load: for the zip code in the address (`?zip=28712`), otherwise the last zip code you searched, otherwise the default 29607 (Greenville SC). The default is `DEFAULT_ZIP` in `src/template.html`.
 
 ## Contents
@@ -174,6 +174,7 @@ The best way to improve accuracy is data: a soil-moisture probe 5 to 10 cm deep 
 
 | Path | What it is |
 |---|---|
+| `start.command` | Mac launcher: double-click to serve this folder on `localhost:8765` and open the page (see [Hosting](#hosting)). |
 | `src/model.js` | The physics (`TrailModel`): soil presets, fitted constants, hourly simulation. |
 | `src/app_logic.js` | Page logic without screen code (`TrailApp`): scenario building, verdicts, rules of thumb, starter networks, Open-Meteo and SoilGrids parsers. |
 | `src/area.js` | Trail search and batch evaluation (`TrailArea`): zip parsing, Overpass query and parsing, difficulty mapping, grouping, weather cells, soil survey query and parsing, terrain math, per-trail model run. No network calls. |
@@ -206,7 +207,13 @@ The browser tests check: a full automatic `?zip=` run; sorting and the Details b
 
 ## Hosting
 
-The page is one file and works on any static host. With GitHub Pages: repository **Settings → Pages → Build and deployment → Deploy from a branch → `main` / root**. The page is then at `https://nightrider-2000.github.io/Trail_Mud_Model/dist/` and the trail index at `.../data/trails/`. Opened as a local file, everything except the trail index works (browsers block a local page from reading other local files), so trails come from the live Overpass servers.
+The page needs no hosting service. The weather, soil, zip and terrain lookups go straight from your browser to the public sources, wherever the page itself is opened from.
+
+**On your own computer (Mac):** double-click `start.command` in the repository folder. It starts a small web server that only this computer can reach (Python's built-in `http.server` on `127.0.0.1:8765`), then opens `http://localhost:8765/dist/index.html`. Leave the Terminal window open while you use the page, and close it to stop. Run `git pull` first to get the latest weekly trail list. The first time, macOS may ask you to confirm opening a downloaded script: right-click the file, choose Open, then Open again.
+
+**Why not just double-click `dist/index.html`?** That works too, except for the weekly trail list: browsers do not let a page opened as a plain file read other files, so trails then come from the live Overpass servers, which are slower and often overloaded.
+
+**GitHub Pages (optional, to use it from a phone or share it):** repository **Settings → Pages → Build and deployment → Deploy from a branch → `main` / root**. The page is then at `https://nightrider-2000.github.io/Trail_Mud_Model/dist/`. The page reads the trail list from `../data/trails/` (the `data/trails/` folder at the repository root), so the page and that folder must stay in the same relative places under any host.
 
 ## What was tested and what was not
 
