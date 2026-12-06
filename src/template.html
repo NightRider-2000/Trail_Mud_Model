@@ -64,13 +64,33 @@ header p{margin:0;max-width:62ch;color:var(--mute)}
 #areaSummary span{font:500 13px var(--mono);padding:4px 10px;border-radius:99px;border:1px solid var(--line)}
 #areaSummary .ok{background:var(--okbg);border-color:var(--ok)}#areaSummary .warn{background:var(--warnbg);border-color:var(--warn)}
 #areaSummary .bad{background:var(--badbg);border-color:var(--bad)}#areaSummary .frozen{background:var(--frzbg);border-color:var(--frz)}
-table.trails{border-collapse:collapse;width:100%;min-width:860px;font-size:14px}
+table.trails{border-collapse:collapse;width:100%;font-size:14px;display:block}
+table.trails thead,table.trails tbody{display:block}
+table.trails thead tr{display:flex;flex-wrap:wrap;gap:4px 2px;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.trails thead th:empty{display:none}
+table.trails tbody tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px 18px;padding:16px;border-bottom:6px solid var(--bg)}
+table.trails tbody td{display:block;border:0;padding:0;min-width:0}
+table.trails tbody td::before{content:attr(data-label);display:block;font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-bottom:2px}
+table.trails tbody td:first-child{grid-column:1/-1;font-size:17px}
+table.trails tbody td.st{padding:6px 8px;border-radius:6px}
+table.trails tbody td.act::before,table.trails tbody td.mini::before{content:none}
+table.trails tbody td.mini{grid-column:1/-1}
+table.trails tbody td.n{text-align:left}
+.minichart{width:100%;height:auto;max-height:190px;display:block}
+.minichart .rain{fill:var(--acc);opacity:.45}.minichart .rain.past{opacity:1}
+.minichart .rv,.minichart .dl{font:12px var(--mono);fill:var(--mute);text-anchor:middle}
+.minichart .day{stroke:var(--line)}
+.minichart .rb.ok{fill:var(--okbg)}.minichart .rb.warn{fill:var(--warnbg)}.minichart .rb.bad{fill:var(--badbg)}.minichart .rb.frz{fill:var(--frzbg)}
+.minichart .rl{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}
+.minichart .thr{stroke:var(--ok);stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.minichart .nw{stroke:var(--ink);stroke-width:2;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.minichart .okm{stroke:var(--ok);stroke-width:3;vector-effect:non-scaling-stroke}
 table.trails th{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);text-align:left;padding:8px 6px;background:var(--bg);white-space:nowrap;cursor:pointer}
-table.trails td{padding:7px 6px;border-top:1px solid var(--line);vertical-align:top}
+table.trails td{vertical-align:top}
 table.trails td.n{text-align:right;font-family:var(--mono);white-space:nowrap}
 table.trails td small{display:block;color:var(--mute);font-size:12px}
 table.trails tr[data-level="ok"] td.st{background:var(--okbg)}table.trails tr[data-level="warn"] td.st{background:var(--warnbg)}
-table.trails tr.mine td:first-child{border-left:4px solid var(--acc)}table.trails tr[data-level="bad"] td.st{background:var(--badbg)}table.trails tr[data-level="frozen"] td.st{background:var(--frzbg)}
+table.trails tbody tr.mine{border-left:5px solid var(--acc)}table.trails tr[data-level="bad"] td.st{background:var(--badbg)}table.trails tr[data-level="frozen"] td.st{background:var(--frzbg)}
 table.trails button{border:1px solid var(--acc);background:transparent;color:var(--acc);border-radius:6px;padding:6px 10px;cursor:pointer;min-height:36px}
 .lv{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:5px;border:1px solid var(--ink)}
 .lv.green{background:#2d7a3b;border-radius:50%}.lv.white{background:#fff;border-radius:50%}.lv.blue{background:#1f5fbf}
@@ -135,7 +155,8 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
 <div id="areaSummary"></div>
 <div class="tablewrap" id="trailWrap" hidden><table class="trails" id="trailTable"><thead><tr>
  <th data-sort="name">Trail</th><th data-sort="town" title="Nearest city, town or village in OpenStreetMap">Town</th><th data-sort="level">Rating</th><th data-sort="len" style="text-align:right" title="Total mapped length of the trail's segments">Trail length</th><th data-sort="climb" style="text-align:right" title="Approximate: the larger of total climb and total descent along the mapped line, from 90 m elevation data">Elevation gain</th><th data-sort="dist" style="text-align:right" id="distHead" title="Straight-line distance from the zip code center to the trail">Distance from zip</th><th data-sort="risk">Now</th><th data-sort="ok">Plan on</th>
- <th data-sort="rain" style="text-align:right">Rain, last 2 days</th><th data-sort="next" style="text-align:right">Next 2 days</th><th>Soil</th><th>Terrain</th><th></th></tr></thead><tbody></tbody></table></div>
+ <th data-sort="rain" style="text-align:right">Rain, last 2 days</th><th data-sort="next" style="text-align:right">Next 2 days</th><th>Soil</th><th>Terrain</th><th></th><th></th></tr></thead><tbody></tbody></table></div>
+<p class="hint" id="miniLegend">Each trail's chart covers 3 days back and 7 days ahead. Bars: rain per day in inches (solid = past days, measured at a gauge where one is near; pale = forecast). Colored band and black line: the model's damage risk by hour, 0 at the bottom to 1 at the top (green below 0.25, yellow moderate, red high or thawing, blue frozen). Dashed black line: now. Solid green line: the model's ride-ready time. Click the column names above the cards to sort.</p>
 <p class="hint" id="coverNote">Coverage: OpenStreetMap is edited by volunteers. Many trails are missing, and only a minority of mapped bike paths carry a difficulty rating (near Brevard NC on 2026-12-05: about 235 rated ways out of about 2,100 bike-allowed paths within 60 miles). Ratings come from the <code>mtb:scale:imba</code> tag (the green-blue-black system) when present; otherwise from the European technical scale <code>mtb:scale</code>, converted by this page as S0 green, S1 blue, S2 black, S3 and up double black. That conversion is approximate. Each trail is evaluated at one point near its middle, so long trails that cross a ridge get one answer for the whole trail. Check the land manager's status page before you go; closures are not in this data.</p>
 </section>
 
@@ -587,9 +608,43 @@ function renderArea(){
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in'+rainSrc(r):'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
-      '<td>'+soil+'</td><td>'+ter+'</td><td><button type="button" data-id="'+t.id+'">Details</button></td></tr>';
+      '<td>'+soil+'</td><td>'+ter+'</td><td class="act"><button type="button" data-id="'+t.id+'">Details</button></td>'+
+      '<td class="mini">'+(r ? miniChart(r) : '')+'</td></tr>';
   }).join('');
+  // Card layout: each cell shows its column name above the value.
+  var heads = Array.prototype.map.call(document.querySelectorAll('#trailTable thead th'), function(h){ return h.textContent; });
+  Array.prototype.forEach.call(document.querySelectorAll('#trailTable tbody tr'), function(tr){
+    Array.prototype.forEach.call(tr.children, function(td, i){ if(heads[i]) td.setAttribute('data-label', heads[i]); });
+  });
   $('trailWrap').hidden = !shown.length;
+}
+// 10-day picture for one trail: rain per day (bars, inches) and the model's hourly damage risk, 3 past days and 7 ahead.
+function miniChart(r){
+  var sim = r.sim, cfg = r.cfg, v = r.v, nowDay = r.st.nowDay;
+  var d0 = Math.max(0, nowDay - 3), d1 = Math.min(cfg.days.length, nowDay + 7), i0 = d0 * 24, i1 = Math.min(sim.nH, d1 * 24), n = i1 - i0;
+  if(n <= 0) return '';
+  var W = 1000, X0 = 8, X1 = 992, sx = function(i){ return X0 + (X1 - X0) * (i - i0) / n; };
+  var RB = 52, RT = 16, KY0 = 64, KY1 = 132, ky = function(x){ return KY1 - (KY1 - KY0) * Math.max(0, Math.min(1, x)); };
+  var s = '', maxIn = 0.5;
+  for(var d = d0; d < d1; d++) maxIn = Math.max(maxIn, r.st.days[d].rain || 0);
+  for(d = d0; d < d1; d++){
+    var x = sx(d * 24), w = sx((d + 1) * 24) - x, rin = r.st.days[d].rain || 0, past = d < nowDay;
+    if(d > d0) s += '<line class="day" x1="'+x.toFixed(1)+'" x2="'+x.toFixed(1)+'" y1="'+RT+'" y2="'+(KY1+4)+'"/>';
+    if(rin > 0.005){ var h = (RB - RT) * rin / maxIn; s += '<rect class="'+(past?'rain past':'rain')+'" x="'+(x + w*0.2).toFixed(1)+'" y="'+(RB - h).toFixed(1)+'" width="'+(w*0.6).toFixed(1)+'" height="'+h.toFixed(1)+'"/>'; }
+    s += '<text class="rv" x="'+(x + w/2).toFixed(1)+'" y="'+(RT - 3)+'">'+(rin > 0.005 ? rin.toFixed(2)+'"' : '0')+'</text>';
+    s += '<text class="dl" x="'+(x + w/2).toFixed(1)+'" y="'+(KY1 + 16)+'">'+esc(cfg.days[d].label)+'</text>';
+  }
+  for(var i = i0; i < i1; i += 2){
+    var st2 = sim.state[i], R = Math.max(sim.R[i], i + 1 < i1 ? sim.R[i+1] : 0);
+    var c = st2 === 'frozen' ? 'frz' : (st2 === 'thawing' ? 'bad' : (R < 0.25 ? 'ok' : (R < 0.6 ? 'warn' : 'bad')));
+    s += '<rect class="rb '+c+'" x="'+sx(i).toFixed(1)+'" y="'+KY0+'" width="'+(sx(i+2) - sx(i) + 0.4).toFixed(1)+'" height="'+(KY1 - KY0)+'"/>';
+  }
+  s += '<line class="thr" x1="'+X0+'" x2="'+X1+'" y1="'+ky(0.25).toFixed(1)+'" y2="'+ky(0.25).toFixed(1)+'"/>';
+  var p = ''; for(i = i0; i < i1; i++) p += (i === i0 ? 'M' : 'L') + sx(i + 0.5).toFixed(1) + ',' + ky(sim.R[i]).toFixed(1);
+  s += '<path class="rl" d="'+p+'"/>';
+  if(v.now >= i0 && v.now < i1) s += '<line class="nw" x1="'+sx(v.now).toFixed(1)+'" x2="'+sx(v.now).toFixed(1)+'" y1="'+(RT-12)+'" y2="'+(KY1+4)+'"/>';
+  if(v.okHour >= i0 && v.okHour < i1) s += '<line class="okm" x1="'+sx(v.okHour).toFixed(1)+'" x2="'+sx(v.okHour).toFixed(1)+'" y1="'+(KY0-4)+'" y2="'+(KY1+4)+'"/>';
+  return '<svg class="minichart" viewBox="0 0 '+W+' 152" role="img" aria-label="Rain per day and damage risk, 3 days back to 7 days ahead"><title>Bars: rain per day in inches (darker = measured or past). Band: damage risk by hour (green low, yellow moderate, red high). Dashed line: now. Green line: model says ride-ready.</title>'+s+'</svg>';
 }
 function rainSrc(r){
   var g = r.gauge;

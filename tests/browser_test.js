@@ -52,6 +52,9 @@ async function open(browser, mode, url) {
 }
 (async () => {
   const b = await chromium.launch();
+  // The weather fixtures run 2026-11-28 to 12-11, so every page sees the clock fixed at 2026-12-05 noon Eastern.
+  const newPage = b.newPage.bind(b);
+  b.newPage = async (o) => { const pg = await newPage(o); await pg.clock.setFixedTime(new Date('2026-12-05T17:00:00Z')); return pg; };
   let n = 0; const ok = s => { n++; console.log('ok', s); };
 
   // 1. Full automatic run from ?zip=
@@ -66,6 +69,9 @@ async function open(browser, mode, url) {
     assert(/gauge K|weather model estimate/.test(await pg.innerText('#trailTable')), 'rain cell names its source');
     const rows = await pg.locator('#trailTable tbody tr').count(); assert.strictEqual(rows, 18);
     assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by the default filter');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr svg.minichart').count(), 18, 'a 10-day chart in every row');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').first().locator('svg.minichart text.dl').count(), 10, '3 past days and 7 ahead');
+    assert(await pg.evaluate(() => document.getElementById('trailWrap').scrollWidth <= document.getElementById('trailWrap').clientWidth + 1), 'no sideways scrolling');
     assert(/Showing 18 of 19 trails/.test(await pg.innerText('#areaSummary')));
     await pg.locator('#lvFilter input[value="0"]').check();
     assert((await pg.innerText('#trailTable')).includes('Three Lakes'), 'white filter shows it');
