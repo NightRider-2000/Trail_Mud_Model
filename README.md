@@ -22,7 +22,8 @@ It is a heuristic model checked against published wait-time rules of thumb. It i
 11. [Hosting](#hosting)
 12. [What was tested and what was not](#what-was-tested-and-what-was-not)
 13. [Better trail sources](#better-trail-sources)
-14. [License](#license)
+14. [Your own rides](#your-own-rides)
+15. [License](#license)
 
 ## How to use it
 
@@ -180,6 +181,7 @@ The best way to improve accuracy is data: a soil-moisture probe 5 to 10 cm deep 
 
 | Path | What it is |
 |---|---|
+| `scripts/my_rides.py` | Builds `data/my_rides.json` (not in Git) from your MTB_DAQ ride recordings. See [Your own rides](#your-own-rides). |
 | `start.command` | Mac launcher: double-click to serve this folder on `localhost:8765` and open the page (see [Hosting](#hosting)). |
 | `src/model.js` | The physics (`TrailModel`): soil presets, fitted constants, hourly simulation. |
 | `src/app_logic.js` | Page logic without screen code (`TrailApp`): scenario building, verdicts, rules of thumb, starter networks, Open-Meteo and SoilGrids parsers. |
@@ -235,8 +237,20 @@ The trail index workflow ran successfully on GitHub on 2026-12-05 (33,126 ways i
 OpenStreetMap is the only free, keyless, browser-callable trail source found. Others, for comparison (source confidence medium; not tested):
 
 - **Trailforks** has much better US coverage and ratings, but its API needs an approved app key and its terms restrict reuse, so it cannot be called from a public static page.
-- **MTB Project** (onX) still answers its data API (`mtbproject.com/data/get-trails`, checked 2026-12-05: it accepts browser requests and replies "Invalid Key" without a key). The key is shown only to signed-in users, so whether new keys are still issued, and what its terms allow, were not checked. If a key is available it would give green/blue/black ratings, length and elevation gain for trails MTB Project lists. A key in a public page is visible to anyone, so it would have to be entered by each user (kept in their browser), not stored in this repository.
+- **MTB Project** (onX) still answers its data API (`mtbproject.com/data/get-trails`), but on 2026-12-05 it rejected the one key tried ("Invalid Key") and a signed-in account showed no data key, so it appears closed to new users (answer confidence medium).
+- **Collecting from either site with a signed-in account** was ruled out: Trailforks allows its data only through its API, limits signed-in downloads to single trails at 10 per hour, and lets only regional trail administrators export a region ([data policy](https://trailforks.com/about/data), [export help](https://help.trailforks.com/hc/en-us/articles/16601746281879-How-do-I-download-or-export-trail-data)); onX's terms ban scrapers and copying without written consent ([onX terms](https://www.onxmaps.com/terms-of-use)). Legitimate routes: apply for Trailforks API access, ask the local trail association (a Trailforks region administrator), add ratings to OpenStreetMap, or use your own rides (below).
 - Land managers (state parks, the US Forest Service) publish trail maps, but not as a common machine-readable feed with difficulty ratings.
+
+## Your own rides
+
+`scripts/my_rides.py` turns MTB_DAQ ride recordings (the data logger's CSV files, default folder `~/Documents/MTB_DAQ`) into `data/my_rides.json`. `start.command` runs it each time it starts. Python standard library only; about 10 seconds the first time for 3.5 GB of recordings, then cached by file size and date.
+
+- **What it reads:** `gps_lat`, `gps_lon` and `gps_hacc_m` from each CSV, one fix per second, skipping fixes worse than 15 m. Recordings that do not move (bench tests) or are under 0.3 miles are skipped.
+- **Ride areas:** rides that start within 3 km of each other form one area. The area is named after the recording folder it came from (for example `DAQ_Recordings/Dupont`), otherwise "Ride area lat, lon". Each area stores the number of rides, the last ride date, the typical (median) and longest ride length, and the longest ride's track as a point every 100 m with 150 m cut from each end.
+- **Your edits are kept:** type a `name`, a `rating` (0 white, 1 green, 2 blue, 3 black, 4 double black) and `notes` into `data/my_rides.json`; the next run keeps them for the same area (matched by its first start point).
+- **On the page:** areas within the search distance appear at the top of the table with a ★ and the same dryness estimate as any trail (weather, rain gauge, soil survey and slope at the area's centre). Trail length is your typical ride. Elevation gain is measured along your longest ride's track with the Open-Meteo elevation service (Copernicus 90 m), not from the logger's GPS altitude, which overstated climbing 2 to 4 times on the Conestee loop. "Always show your ride areas" in the filters makes them ignore the rating, length and elevation filters (distance still applies).
+- **Privacy:** `data/my_rides.json` and its cache are in `.gitignore` because this repository is public and the tracks show where and when you ride. The file only works when the page is served from your folder (`start.command`).
+- **Not included:** ratings and user ratings cannot come from your recordings; add your own rating in the file. Suspension, power and heart-rate channels are not used.
 
 ## License
 

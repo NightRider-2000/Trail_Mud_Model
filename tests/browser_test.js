@@ -145,6 +145,10 @@ async function open(browser, mode, url) {
     Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: places.filter(p => Math.floor(p.lat) + '_' + Math.floor(p.lon) === k) })));
     const counts = {}; Object.keys(tiles).forEach(k => counts[k] = tiles[k].length);
     fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [34.9, -84.4, 36.6, -75.4] }], tiles: counts }));
+    // Made-up ride areas in the format scripts/my_rides.py writes: one near Brevard, one 300 miles away.
+    fs.writeFileSync(path.join(dir, 'data', 'my_rides.json'), JSON.stringify({ areas: [
+      { id: 'a', name: 'Test Loop', rating: 2, notes: 'test note', lat: 35.2, lon: -82.7, rides: 3, last: '2026-11-11', typicalMi: 4.2, longestMi: 6.1, track: [[35.2, -82.7], [35.201, -82.701], [35.202, -82.7]] },
+      { id: 'b', name: 'Far Away', rating: null, lat: 38, lon: -78, rides: 1, typicalMi: 2, track: [] }] }));
     const srv = http.createServer((req, res) => {
       const f = path.join(dir, decodeURIComponent(req.url.split('?')[0]));
       if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -161,9 +165,17 @@ async function open(browser, mode, url) {
     assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0);
     // Default filters: 60 mi, 1 to 20 mi long, 0 to 2000 ft. Test segments are 400 m x n long, so the shortest drop out.
     assert.deepStrictEqual(await pg.$$eval('#distMax,#lenMin,#lenMax,#climbMin,#climbMax', els => els.map(e => e.value)), ['60', '1', '20', '0', '2000']);
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 16);
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 17, 'index trails plus your ride area');
+    assert(/1 of your 2 ride areas are within 60 miles/.test(steps), steps);
+    const mineRow = await pg.locator('#trailTable tbody tr.mine').innerText();
+    assert(/Test Loop/.test(mineRow) && /3 rides, last 2026-11-11/.test(mineRow) && /4\.2 mi/.test(mineRow) && /your rating/.test(mineRow), mineRow);
+    await pg.locator('#lvFilter input[value="2"]').uncheck();
+    assert.strictEqual(await pg.locator('#trailTable tbody tr.mine').count(), 1, 'your ride area ignores the rating filter');
+    await pg.locator('#mineAlways').uncheck();
+    assert.strictEqual(await pg.locator('#trailTable tbody tr.mine').count(), 0, 'unless that box is cleared');
+    await pg.click('#filterReset');
     await pg.fill('#lenMin', '');
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 19);
     ok('trail index next to the page is used instead of Overpass; default filters');
     // Length column, separate distance column, and filters.
     assert.strictEqual(await pg.innerText('#distHead'), 'DISTANCE FROM 28712');
@@ -176,12 +188,12 @@ async function open(browser, mode, url) {
     assert(!(await pg.innerText('#trailTable')).match(/\tBlue\t/));
     await pg.locator('#lvFilter input[value="2"]').check();
     await pg.fill('#lenMin', '5');
-    const longOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
+    const longOnes = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
     assert(longOnes.length < all && longOnes.every(x => x >= 5), longOnes.join(','));
     await pg.fill('#lenMin', ''); await pg.fill('#lenMax', '1');
-    const shortOnes = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
+    const shortOnes = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
     assert(shortOnes.length > 0 && shortOnes.every(x => x <= 1), shortOnes.join(','));
-    assert(/Showing \d+ of 19 trails/.test(await pg.innerText('#areaSummary')));
+    assert(/Showing \d+ of 20 trails/.test(await pg.innerText('#areaSummary')));
     ok('trail length column, distance column and rating/length filters');
     await pg.fill('#lenMax', '');
     const towns = await pg.$$eval('#trailTable tbody tr td:nth-child(2)', tds => tds.map(td => td.innerText.split('\n')[0]));
@@ -189,13 +201,17 @@ async function open(browser, mode, url) {
     assert(/near (Brevard|Asheville|Travelers Rest), (NC|SC)/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
     ok('town and state column from the index');
     // Elevation gain and terrain come from the index (up/down/el5), so no elevation calls are needed.
-    const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
+    const climbs = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(5)', tds => tds.map(td => td.innerText));
     assert(climbs.every(x => / ft$/.test(x)), climbs.join('|'));
-    assert.strictEqual(log.filter(u => u.includes('/v1/elevation')).length, 1, 'only the detail view asks for elevation: ' + log.filter(u => u.includes('/v1/elevation')).length);
-    assert(/19 trails \(19 from the trail index; Copernicus/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
+    // Elevation calls: the detail view, plus slope and elevation gain for your ride area (not in the index).
+    assert.strictEqual(log.filter(u => u.includes('/v1/elevation')).length, 3, 'elevation calls: ' + log.filter(u => u.includes('/v1/elevation')).length);
+    assert(/20 trails \(19 from the trail index, 1 from the Open-Meteo elevation service; Copernicus/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
+    assert(/ ft\non your longest ride/.test(await pg.locator('#trailTable tbody tr.mine td:nth-child(5)').innerText()));
+    await pg.locator('#mineAlways').uncheck();
     await pg.fill('#climbMin', '1000000');
     assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 0);
     assert(/No trails match the filters/.test(await pg.innerText('#areaSummary')));
+    await pg.locator('#mineAlways').check();
     await pg.fill('#climbMin', ''); await pg.fill('#distMax', '5');
     const d = await pg.$$eval('#trailTable tbody tr td:nth-child(6)', tds => tds.map(td => parseFloat(td.innerText)));
     assert(d.length > 0 && d.every(x => x <= 5), d.join(','));

@@ -70,7 +70,7 @@ table.trails td{padding:7px 6px;border-top:1px solid var(--line);vertical-align:
 table.trails td.n{text-align:right;font-family:var(--mono);white-space:nowrap}
 table.trails td small{display:block;color:var(--mute);font-size:12px}
 table.trails tr[data-level="ok"] td.st{background:var(--okbg)}table.trails tr[data-level="warn"] td.st{background:var(--warnbg)}
-table.trails tr[data-level="bad"] td.st{background:var(--badbg)}table.trails tr[data-level="frozen"] td.st{background:var(--frzbg)}
+table.trails tr.mine td:first-child{border-left:4px solid var(--acc)}table.trails tr[data-level="bad"] td.st{background:var(--badbg)}table.trails tr[data-level="frozen"] td.st{background:var(--frzbg)}
 table.trails button{border:1px solid var(--acc);background:transparent;color:var(--acc);border-radius:6px;padding:6px 10px;cursor:pointer;min-height:36px}
 .lv{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:5px;border:1px solid var(--ink)}
 .lv.green{background:#2d7a3b;border-radius:50%}.lv.white{background:#fff;border-radius:50%}.lv.blue{background:#1f5fbf}
@@ -126,6 +126,7 @@ table.trails button{border:1px solid var(--acc);background:transparent;color:var
  <label>At least (feet)<input type="number" id="climbMin" min="0" step="50" inputmode="decimal" placeholder="any" value="0"></label>
  <label>At most (feet)<input type="number" id="climbMax" min="0" step="50" inputmode="decimal" placeholder="any" value="2000"></label>
  <label class="chk"><input type="checkbox" id="lenUnknown" checked> Keep trails whose length or elevation gain is unknown</label>
+ <label class="chk"><input type="checkbox" id="mineAlways" checked> Always show your ride areas (only the distance filter applies)</label>
 </div>
 </section>
 
@@ -1063,6 +1064,23 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     trails.sort(function (a, b) { return a.distMi - b.distMi; });
     return { trails: trails, dropped: dropped };
   }
+  // Your own ride areas (data/my_rides.json, made by scripts/my_rides.py from MTB_DAQ recordings) -> trail entries.
+  function rideTrails(areas, origin, radiusMi) {
+    var out = [];
+    (areas || []).forEach(function (a, i) {
+      if (a == null || typeof a.lat !== 'number' || typeof a.lon !== 'number') return;
+      var d = distMi(origin.lat, origin.lon, a.lat, a.lon);
+      if (d > radiusMi) return;
+      var tr = Array.isArray(a.track) ? a.track.filter(function (p) { return Array.isArray(p) && p.length === 2; }) : [];
+      var k = Math.ceil(tr.length / 90) || 1, path = tr.filter(function (_, j) { return j % k === 0; });
+      var lv = a.rating === '' || a.rating == null || isNaN(+a.rating) ? null : Math.max(0, Math.min(4, Math.round(+a.rating)));
+      out.push({ id: 'mine' + i, name: String(a.name || 'My ride area'), named: true, level: lv, levelMin: lv, src: 'mine',
+        lat: a.lat, lon: a.lon, distMi: d, ways: [], lengthMi: typeof a.typicalMi === 'number' ? a.typicalMi : null, lengthPartial: false,
+        paths: path.length > 1 ? [path] : [], climb: null, terrain: null,
+        mine: { rides: a.rides || 0, last: a.last || null, notes: a.notes ? String(a.notes) : '', longestMi: a.longestMi } });
+    });
+    return out.sort(function (a, b) { return a.distMi - b.distMi; });
+  }
   function levelText(t) {
     if (t.level == null) return 'Not rated';
     var s = LEVELS[t.level].short;
@@ -1335,7 +1353,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
     nearestPlace: nearestPlace, OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
-    nwsStationsUrl: nwsStationsUrl, nwsObsUrl: nwsObsUrl, parseNwsStations: parseNwsStations, gaugeDays: gaugeDays, gaugeHours: gaugeHours, gaugeDaysFromHours: gaugeDaysFromHours, pickGauge: pickGauge, applyGauge: applyGauge, GAUGE_MAX_MI: GAUGE_MAX_MI,
+    nwsStationsUrl: nwsStationsUrl, nwsObsUrl: nwsObsUrl, parseNwsStations: parseNwsStations, gaugeDays: gaugeDays, rideTrails: rideTrails, gaugeHours: gaugeHours, gaugeDaysFromHours: gaugeDaysFromHours, pickGauge: pickGauge, applyGauge: applyGauge, GAUGE_MAX_MI: GAUGE_MAX_MI,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
     evaluate: evaluate, chunk: chunk, samplePath: samplePath, thinPaths: thinPaths, climbFrom: climbFrom, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
@@ -1627,6 +1645,15 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     });
   }
 
+  // Your ride areas, if data/my_rides.json exists next to the trail index (it is not in Git). null when absent.
+  var MY_RIDES = '../data/my_rides.json';
+  function myRides() {
+    return fetchText(MY_RIDES, null, 5000).then(function (r) {
+      if (!r.ok) return null;
+      var o = JSON.parse(r.text); return Array.isArray(o.areas) ? o.areas : null;
+    }).catch(function () { return null; });
+  }
+
   // ---- full pipeline ----
   // opts: {zip, radiusMi, minLevel, includeUnrated, includeUnnamed, canopy, maxTrails}
   // onStep(stepKey, state, text) is called as each source starts, succeeds or fails.
@@ -1639,17 +1666,21 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
       res.origin = z;
       step('zip', 'ok', z.place + ', ' + z.state + ' (' + z.lat.toFixed(3) + ', ' + z.lon.toFixed(3) + ') from Zippopotam.us');
       step('trails', 'run', 'Asking OpenStreetMap for trails within ' + opts.radiusMi + ' miles. This can take 10 to 60 seconds…');
-      return trails(z.lat, z.lon, opts.radiusMi, opts.includeUnrated, function (h, round) {
+      var pm = myRides().then(function (a) { res.myRides = a; });
+      return pm.then(function () { return trails(z.lat, z.lon, opts.radiusMi, opts.includeUnrated, function (h, round) {
         step('trails', 'run', 'Getting OpenStreetMap trails within ' + opts.radiusMi + ' miles (' + h + (round ? ', second try' : '') + ')…');
-      }, { liveOnly: opts.liveOnly });
+      }, { liveOnly: opts.liveOnly }); });
     }).then(function (ov) {
       var g = T.groupTrails(ov.elements, res.origin, opts.radiusMi, opts);
+      var mine = T.rideTrails(res.myRides, res.origin, opts.radiusMi);
+      if (res.myRides) step('mine', 'ok', mine.length + ' of your ' + res.myRides.length + ' ride areas are within ' + opts.radiusMi + ' miles (from data/my_rides.json, made from your MTB_DAQ recordings).');
+      var osmN = g.trails.length; g.trails = mine.concat(g.trails);
       g.trails.forEach(function (t) { t.town = T.nearestPlace(t.lat, t.lon, ov.places, res.origin.state); });
       res.townSource = ov.places && ov.places.length ? 'ok' : 'none';
       res.dropped = g.dropped; res.totalFound = g.trails.length; res.osmBase = ov.osmBase;
       var max = opts.maxTrails || 300;
       res.trails = g.trails.slice(0, max); res.capped = g.trails.length > max;
-      step('trails', res.trails.length ? 'ok' : 'warn', g.trails.length + ' trails from OpenStreetMap' + (ov.server ? ' (' + ov.server + ')' : '') +
+      step('trails', res.trails.length ? 'ok' : 'warn', osmN + ' trails from OpenStreetMap' + (ov.server ? ' (' + ov.server + ')' : '') +
         (ov.osmBase ? ', map data as of ' + ov.osmBase.replace('T', ' ').replace('Z', ' UTC') : '') + (ov.cached ? ', saved copy from ' + new Date(ov.cached).toLocaleString() : '') +
         (res.capped ? '. Showing the nearest ' + max + '.' : '.') + (ov.edge ? ' Part of the search circle is outside the indexed states, so trails there are missing.' : ''));
       if (!res.trails.length) return res;
@@ -1701,7 +1732,7 @@ table.cal td.n{font-family:var(--mono);white-space:nowrap;text-align:right}
     });
   }
 
-  var api = root.TrailLive = { retryMs: 61000, gapMs: 1000, fetchText: fetchText, zip: zip, trails: trails, weather: weather, gauges: gauges, soil: soil, terrain: terrain, soilGrids: soilGrids,
+  var api = root.TrailLive = { retryMs: 61000, gapMs: 1000, fetchText: fetchText, zip: zip, trails: trails, weather: weather, gauges: gauges, myRides: myRides, soil: soil, terrain: terrain, soilGrids: soilGrids,
     weatherOne: weatherOne, findTrails: findTrails, climb: climb, clearCache: clearCache, TTL: TTL };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.TrailLive;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1881,19 +1912,20 @@ $('liveRefresh').addEventListener('click', function(){ L.clearCache(); liveLoad(
 
 // ---------- trails near a zip code ----------
 var area = null, sortKey = 'dist';
-var STEP_ORDER = ['zip','trails','weather','rain','soil','terrain'];
+var STEP_ORDER = ['zip','mine','trails','weather','rain','soil','terrain'];
 function renderSteps(steps){
   $('srcSteps').innerHTML = STEP_ORDER.filter(function(k){return steps[k];}).map(function(k){ return '<li data-s="'+steps[k].state+'">'+esc(steps[k].text)+'</li>'; }).join('');
 }
 function readFilters(){
   var lv = {}; Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ lv[i.value] = i.checked; });
   var num = function(id){ var v = parseFloat($(id).value); return isNaN(v) ? null : v; };
-  return { lv: lv, min: num('lenMin'), max: num('lenMax'), cmin: num('climbMin'), cmax: num('climbMax'), dist: num('distMax'), keepUnknown: $('lenUnknown').checked };
+  return { lv: lv, min: num('lenMin'), max: num('lenMax'), cmin: num('climbMin'), cmax: num('climbMax'), dist: num('distMax'), keepUnknown: $('lenUnknown').checked, mineAlways: $('mineAlways').checked };
 }
 function passesFilter(t){
   var f = readFilters();
-  if(!f.lv[t.level == null ? 'none' : String(t.level)]) return false;
   if(f.dist != null && t.distMi > f.dist) return false;
+  if(t.src === 'mine' && f.mineAlways) return true;
+  if(!f.lv[t.level == null ? 'none' : String(t.level)]) return false;
   if(t.lengthMi == null){ if((f.min != null || f.max != null) && !f.keepUnknown) return false; }
   else { if(f.min != null && t.lengthMi < f.min) return false; if(f.max != null && t.lengthMi > f.max) return false; }
   var c = t.climb ? t.climb.climbFt : null;
@@ -1913,6 +1945,7 @@ function applyFilters(f){
   Array.prototype.forEach.call($('lvFilter').querySelectorAll('input'), function(i){ if(f.lv && i.value in f.lv) i.checked = !!f.lv[i.value]; });
   [['lenMin','min'],['lenMax','max'],['climbMin','cmin'],['climbMax','cmax'],['distMax','dist']].forEach(function(p){ $(p[0]).value = f[p[1]] != null ? f[p[1]] : ''; });
   $('lenUnknown').checked = f.keepUnknown !== false;
+  $('mineAlways').checked = f.mineAlways !== false;
 }
 $('filterReset').addEventListener('click', function(){ applyFilters(FILTER_DEFAULTS); try { localStorage.removeItem('twm-filters'); } catch(e){} renderArea(); });
 $('filterSec').addEventListener('input', function(){ saveFilters(); renderArea(); });
@@ -1950,10 +1983,12 @@ function renderArea(){
     var ter = t.terrain ? esc(T.hilliness(t.terrain)) + '<small>' + Math.round(t.terrain.slopePct) + '%, faces ' + esc(t.terrain.facing) + '</small>' : '<small>no data</small>';
     var plan = v ? (v.planLabel || ('after ' + r.cfg.days[r.cfg.days.length-1].label)) : '';
     var planNote = v ? (v.okLabel ? 'model ' + esc(v.okLabel) : 'model: not in window') + (v.rule ? '; rule ' + esc(v.ruleLoBeyond ? 'later' : v.ruleLoLabel) : '') : '';
-    var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src == null ? '<small>no rating tag</small>' : '');
+    var src = t.src === 'singletrail' ? '<small>converted from technical scale</small>' : (t.src === 'mine' ? '<small>'+(t.level == null ? 'add yours in data/my_rides.json' : 'your rating')+'</small>' : (t.src == null ? '<small>no rating tag</small>' : ''));
     var extra = [t.highway === 'track' ? 'forest road or track' : '', t.slab ? 'rock surface' : '', t.part ? 'section ' + t.part : ''].filter(Boolean).join(', ');
-    return '<tr data-level="'+(v?v.level:'')+'"><td><a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small></td>'+
-      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft' : '<small>'+(t.climbSkipped ? 'not looked up' : (t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown'))+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
+    var nameCell = t.src === 'mine' ? '<b>★ '+esc(t.name)+'</b><small>your ride area: '+t.mine.rides+' ride'+(t.mine.rides===1?'':'s')+(t.mine.last?', last '+esc(t.mine.last):'')+'</small>'+(t.mine.notes?'<small>'+esc(t.mine.notes)+'</small>':'')
+      : '<a href="https://www.openstreetmap.org/'+esc(t.ways[0])+'" target="_blank" rel="noopener noreferrer">'+esc(t.name)+'</a>'+(extra?'<small>'+esc(extra)+'</small>':'')+'<small>'+t.ways.length+' mapped segment'+(t.ways.length>1?'s':'')+'</small>';
+    return '<tr data-level="'+(v?v.level:'')+'"'+(t.src==='mine'?' class="mine"':'')+'><td>'+nameCell+'</td>'+
+      '<td>'+townCell(t)+'</td><td>'+lvIcon(t)+esc(T.levelText(t))+src+'</td><td class="n">'+(t.lengthMi == null ? '<small>unknown</small>' : t.lengthMi.toFixed(1)+' mi'+(t.lengthPartial?'<small>some segments missing</small>':'')+(t.src==='mine'?'<small>your typical ride'+(t.mine.longestMi>t.lengthMi?', longest '+t.mine.longestMi.toFixed(1)+' mi':'')+'</small>':''))+'</td><td class="n">'+(t.climb ? Math.round(t.climb.climbFt/10)*10+' ft'+(t.src==='mine'?'<small>on your longest ride</small>':'') : '<small>'+(t.climbSkipped ? 'not looked up' : (t.paths && t.paths.length ? (area.climbErr ? 'failed' : (area.climbWait ? 'waiting on rate limit…' : 'loading…')) : 'unknown'))+'</small>')+'</td><td class="n">'+t.distMi.toFixed(1)+' mi</td>'+
       '<td class="st">'+(v ? esc(NOW_WORD[v.level]) + '<small>risk ' + v.Rnow.toFixed(2) + '</small>' : esc(t.err || ''))+'</td>'+
       '<td>'+esc(plan)+'<small>'+planNote+'</small></td>'+
       '<td class="n">'+(r?r.rain.past2.toFixed(2)+' in'+rainSrc(r):'')+'</td><td class="n">'+(r?r.rain.next2.toFixed(2)+' in':'')+'</td>'+
@@ -2007,7 +2042,7 @@ function findTrails(){
       // Elevation gain comes with the trail index. Only trails without it (live-server results) are looked up here,
       // nearest 15 first, because the elevation service allows only a few hundred points a minute.
       var needClimb = res.trails.filter(function(t){ return !t.climb && t.paths && t.paths.length; });
-      needClimb = needClimb.filter(passesFilter).concat(needClimb.filter(function(t){ return !passesFilter(t); })); // trails on screen first
+      needClimb = needClimb.filter(function(t){ return t.src === 'mine'; }).concat(needClimb.filter(function(t){ return t.src !== 'mine' && passesFilter(t); }), needClimb.filter(function(t){ return t.src !== 'mine' && !passesFilter(t); })); // your rides, then trails on screen
       needClimb.slice(15).forEach(function(t){ t.climbSkipped = true; });
       L.climb(needClimb.slice(0, 15), applyClimb).then(function(c){ applyClimb(c); },
         function(e){ res.climbErr = e.message; if(area === res){ renderArea(); $('srcSteps').insertAdjacentHTML('beforeend', '<li data-s="warn">Elevation gain failed: ' + esc(e.message) + '</li>'); } });

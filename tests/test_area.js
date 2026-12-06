@@ -186,4 +186,13 @@ ok('measured rain from airport gauges', () => {
   T.applyGauge({ startDate: '2026-12-01', days: d3, nowDay: 1 }, { id: 'X', distMi: 1, days: { '2026-12-01': { rain: 0.4, hours: 15, wet: 2, first: 5 } } });
   assert.strictEqual(d3[0].rain, 0.4);
 });
+ok('your ride areas become trail entries', () => {
+  const a = [{ name: 'Loop', rating: '3', lat: 35.2, lon: -82.7, rides: 2, typicalMi: 3, track: Array.from({ length: 200 }, (_, i) => [35.2 + i * 1e-4, -82.7]) },
+    { name: 'Far', lat: 40, lon: -80 }, { name: 'Bad' }];
+  const t = T.rideTrails(a, { lat: 35.2, lon: -82.6 }, 60);
+  assert.strictEqual(t.length, 1);
+  assert.deepStrictEqual([t[0].src, t[0].level, t[0].lengthMi, t[0].ways.length], ['mine', 3, 3, 0]);
+  assert(t[0].paths[0].length <= 100, 'elevation service takes at most 100 points per call');
+  assert.strictEqual(T.rideTrails([{ lat: 35.2, lon: -82.7, rating: null }], { lat: 35.2, lon: -82.6 }, 60)[0].level, null);
+});
 console.log(n, 'tests passed');

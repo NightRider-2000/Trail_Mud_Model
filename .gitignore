@@ -1,3 +1,5 @@
 node_modules/
 tests/shot_*.png
 shot_*.png
+data/my_rides.json
+data/.my_rides_cache.json

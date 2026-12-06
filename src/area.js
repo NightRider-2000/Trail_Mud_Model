@@ -189,6 +189,23 @@
     trails.sort(function (a, b) { return a.distMi - b.distMi; });
     return { trails: trails, dropped: dropped };
   }
+  // Your own ride areas (data/my_rides.json, made by scripts/my_rides.py from MTB_DAQ recordings) -> trail entries.
+  function rideTrails(areas, origin, radiusMi) {
+    var out = [];
+    (areas || []).forEach(function (a, i) {
+      if (a == null || typeof a.lat !== 'number' || typeof a.lon !== 'number') return;
+      var d = distMi(origin.lat, origin.lon, a.lat, a.lon);
+      if (d > radiusMi) return;
+      var tr = Array.isArray(a.track) ? a.track.filter(function (p) { return Array.isArray(p) && p.length === 2; }) : [];
+      var k = Math.ceil(tr.length / 90) || 1, path = tr.filter(function (_, j) { return j % k === 0; });
+      var lv = a.rating === '' || a.rating == null || isNaN(+a.rating) ? null : Math.max(0, Math.min(4, Math.round(+a.rating)));
+      out.push({ id: 'mine' + i, name: String(a.name || 'My ride area'), named: true, level: lv, levelMin: lv, src: 'mine',
+        lat: a.lat, lon: a.lon, distMi: d, ways: [], lengthMi: typeof a.typicalMi === 'number' ? a.typicalMi : null, lengthPartial: false,
+        paths: path.length > 1 ? [path] : [], climb: null, terrain: null,
+        mine: { rides: a.rides || 0, last: a.last || null, notes: a.notes ? String(a.notes) : '', longestMi: a.longestMi } });
+    });
+    return out.sort(function (a, b) { return a.distMi - b.distMi; });
+  }
   function levelText(t) {
     if (t.level == null) return 'Not rated';
     var s = LEVELS[t.level].short;
@@ -461,7 +478,7 @@
   root.TrailArea = { zipUrl: zipUrl, cleanZip: cleanZip, parseZip: parseZip, distKm: distKm, distMi: distMi, LEVELS: LEVELS, difficultyOf: difficultyOf,
     nearestPlace: nearestPlace, OVERPASS: OVERPASS, overpassQuery: overpassQuery, parseOverpass: parseOverpass, pathLengthM: pathLengthM, slimElement: slimElement, bikeAllowed: bikeAllowed, groupTrails: groupTrails, levelText: levelText,
     weatherCells: weatherCells, openMeteoMultiUrl: openMeteoMultiUrl, parseOpenMeteoMulti: parseOpenMeteoMulti, localNow: localNow, rainSummary: rainSummary,
-    nwsStationsUrl: nwsStationsUrl, nwsObsUrl: nwsObsUrl, parseNwsStations: parseNwsStations, gaugeDays: gaugeDays, gaugeHours: gaugeHours, gaugeDaysFromHours: gaugeDaysFromHours, pickGauge: pickGauge, applyGauge: applyGauge, GAUGE_MAX_MI: GAUGE_MAX_MI,
+    nwsStationsUrl: nwsStationsUrl, nwsObsUrl: nwsObsUrl, parseNwsStations: parseNwsStations, gaugeDays: gaugeDays, rideTrails: rideTrails, gaugeHours: gaugeHours, gaugeDaysFromHours: gaugeDaysFromHours, pickGauge: pickGauge, applyGauge: applyGauge, GAUGE_MAX_MI: GAUGE_MAX_MI,
     SDA_URL: SDA_URL, sdaQuery: sdaQuery, sdaBody: sdaBody, parseSda: parseSda,
     terrainPoints: terrainPoints, elevationUrl: elevationUrl, parseElevation: parseElevation, terrainFrom: terrainFrom, hilliness: hilliness,
     evaluate: evaluate, chunk: chunk, samplePath: samplePath, thinPaths: thinPaths, climbFrom: climbFrom, tilesFor: tilesFor, circleLeavesCover: circleLeavesCover };
