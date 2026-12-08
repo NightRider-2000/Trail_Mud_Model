@@ -42,6 +42,28 @@ function router(mode, log) {
     return r.abort(); // fonts and anything else
   };
 }
+// A folder laid out like the repository: dist/index.html, a trail index (used only for town names) and a ride file.
+// The ride areas are made up, in the format scripts/my_rides.py writes; one is 300 miles from the others.
+const http = require('http');
+function serve() {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'twm-'));
+  fs.mkdirSync(path.join(dir, 'dist'), { recursive: true }); fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'dist', 'index.html'));
+  fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
+  const places = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }];
+  fs.writeFileSync(path.join(dir, 'data', 'trails', '35_-83.json'), JSON.stringify({ elements: [], places }));
+  fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [33, -85, 37, -75] }], tiles: { '35_-83': 0 } }));
+  const track = (la, lo) => Array.from({ length: 30 }, (_, i) => [+(la + i * 4e-4).toFixed(5), +(lo + (i % 5) * 4e-4).toFixed(5)]);
+  fs.writeFileSync(path.join(dir, 'data', 'my_rides.json'), JSON.stringify({ areas: [
+    { id: 'a', name: 'Test Loop', rating: 2, notes: 'test note', lat: 35.21, lon: -82.72, rides: 3, last: '2026-11-11', typicalMi: 4.2, longestMi: 6.1, track: track(35.2, -82.72) },
+    { id: 'b', name: 'Another Loop', rating: null, lat: 35.17, lon: -82.62, rides: 1, last: '2026-10-01', typicalMi: 1.8, longestMi: 1.8, track: track(35.16, -82.62) },
+    { id: 'c', name: 'Far Away', rating: 4, lat: 38, lon: -78, rides: 1, typicalMi: 2, track: [] }] }));
+  const srv = http.createServer((req, res) => {
+    const f = path.join(dir, decodeURIComponent(req.url.split('?')[0]));
+    if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'application/json' }); fs.createReadStream(f).pipe(res);
+  }).listen(0);
+  return { url: 'http://localhost:' + srv.address().port + '/dist/index.html', close: () => srv.close() };
+}
 async function open(browser, mode, url) {
   const pg = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errs = [], log = [];
@@ -57,61 +79,58 @@ async function open(browser, mode, url) {
   b.newPage = async (o) => { const pg = await newPage(o); await pg.clock.setFixedTime(new Date('2026-12-05T17:00:00Z')); return pg; };
   let n = 0; const ok = s => { n++; console.log('ok', s); };
 
-  // 1. Full automatic run from ?zip=
+  // 1. Your rides: every ride area is listed, with weather, gauge rain, soil, terrain and a 10-day chart. No trail search.
   {
-    const { pg, errs, log } = await open(b, 'ok', '?zip=28712');
+    const s1 = serve();
+    const pg = await b.newPage({ viewport: { width: 1100, height: 900 } }); const errs = [], log = [];
+    pg.on('pageerror', e => errs.push(String(e)));
+    const base = router('ok', log);
+    await pg.route('**/*', r => r.request().url().startsWith('http://localhost') ? r.continue() : base(r));
+    await pg.goto(s1.url + '?zip=28712');
     await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
-    await pg.waitForFunction(() => /Second opinion/.test(document.getElementById('sgMsg').textContent), null, { timeout: 10000 });
+    await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
     const steps = await pg.innerText('#srcSteps');
-    assert(/Brevard, NC/.test(steps) && /19 trails from OpenStreetMap/.test(steps), steps);
-    assert(/soil survey texture for 19 of 19/.test(steps), steps);
-    assert(/National Weather Service airport gauges/.test(steps), steps);
-    assert(/gauge K|weather model estimate/.test(await pg.innerText('#trailTable')), 'rain cell names its source');
-    const rows = await pg.locator('#trailTable tbody tr').count(); assert.strictEqual(rows, 18);
-    assert(!(await pg.innerText('#trailTable')).includes('Three Lakes'), 'white trail hidden by the default filter');
-    assert.strictEqual(await pg.locator('#trailTable tbody tr svg.minichart').count(), 18, 'a 10-day chart in every row');
+    assert(/3 ride areas from your MTB_DAQ recordings/.test(steps), steps);
+    assert(/airport gauge/.test(steps) && /soil survey texture for 3 of 3/.test(steps), steps);
+    assert(!/OpenStreetMap/.test(steps), 'no trail search: ' + steps);
+    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0, 'no Overpass requests');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 3, 'all ride areas, near or far');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr.mine').count(), 3);
+    assert.strictEqual(await pg.locator('#filterSec, #lvFilter, #radius').count(), 0, 'no filter controls');
+    assert.strictEqual(await pg.locator('#trailTable tbody tr svg.minichart').count(), 3, 'a 10-day chart in every card');
     assert.strictEqual(await pg.locator('#trailTable tbody tr').first().locator('svg.minichart text.dl').count(), 10, '3 past days and 7 ahead');
     assert(await pg.evaluate(() => document.getElementById('trailWrap').scrollWidth <= document.getElementById('trailWrap').clientWidth + 1), 'no sideways scrolling');
-    assert(/Showing 18 of 19 trails/.test(await pg.innerText('#areaSummary')));
-    await pg.locator('#lvFilter input[value="0"]').check();
-    assert((await pg.innerText('#trailTable')).includes('Three Lakes'), 'white filter shows it');
-    await pg.locator('#lvFilter input[value="0"]').uncheck();
-    assert(/Bracken Mountain Trail/.test(await pg.innerText('#vWhere')), 'nearest trail loaded into detail view');
-    assert(/Disagrees with the soil survey/.test(await pg.innerText('#sgMsg')));
-    assert.strictEqual(await pg.$eval('#pasteBox', d => d.open), false, 'fallback stays closed when fetches work');
-    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 1, 'one trail request');
-    assert.strictEqual(log.filter(u => u.includes('sdmdataaccess')).length, 2, 'one soil request for the list, one for the first detail point');
-    assert.deepStrictEqual(errs, []);
-    ok('zip search fills the table, detail view and second soil opinion from fixtures');
+    const first = await pg.locator('#trailTable tbody tr').first().innerText();
+    assert(/Test Loop/.test(first) && /3 rides, last 2026-11-11/.test(first) && /Brevard, NC/.test(first) && /your rating/.test(first) && /4\.2 mi/.test(first), first);
+    assert(/ ft\non your longest ride/.test(await pg.locator('#trailTable tbody tr').first().locator('td:nth-child(5)').innerText()));
+    assert(/^3 ride areas/.test(await pg.innerText('#areaSummary')));
+    ok('only your ride areas are listed, with towns, gauge rain, soil, slope, elevation gain and charts');
 
-    // Details button loads another trail; sorting works.
     await pg.click('#trailTable th[data-sort="name"]');
-    const first = await pg.locator('#trailTable tbody tr td a').first().innerText();
-    assert.strictEqual(first, 'Alt Explorer');
-    await pg.locator('#trailTable tbody tr button').first().click();
-    assert(/^Alt Explorer · Blue/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
-    assert.strictEqual(await pg.locator('#dayTable tbody tr').count(), 14);
+    assert.strictEqual((await pg.locator('#trailTable tbody tr').first().innerText()).match(/Another Loop/) != null, true);
+    await pg.locator('#trailTable tbody tr').first().locator('button').click();
+    assert(/^Another Loop/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
     ok('sort by name and Details button');
 
-    // Second run within the cache time makes no new network requests.
     const before = log.length;
-    await pg.click('#findBtn'); await pg.waitForSelector('#trailTable tbody tr');
-    await pg.waitForTimeout(300);
+    await pg.click('#findBtn'); await pg.waitForSelector('#trailTable tbody tr'); await pg.waitForTimeout(300);
     assert.strictEqual(log.length, before, 'cached: ' + log.slice(before).join(', '));
-    ok('repeat search is served from the cache');
-    await pg.screenshot({ path: path.join(__dirname, 'shot_area.png') });
-    await pg.close();
+    assert.deepStrictEqual(errs, []);
+    ok('repeat update is served from the cache');
+    await pg.close(); s1.close();
   }
 
-  // 2. Busy first Overpass server -> falls through to the next one.
+  // 2. No ride file (page opened as a plain file): a clear message instead of a list.
   {
-    const { pg, log } = await open(b, 'busy', '');
-    await pg.evaluate(() => localStorage.clear());
-    await pg.fill('#zip', '28712'); await pg.click('#findBtn');
-    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
-    assert(/maps\.mail\.ru/.test(await pg.innerText('#srcSteps')));
-    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 2);
-    ok('busy Overpass server falls back to the next server');
+    const { pg, log } = await open(b, 'ok', '');
+    await pg.waitForFunction(() => /data-s="err"/.test(document.getElementById('srcSteps').innerHTML), null, { timeout: 15000 });
+    assert(/No recorded rides found/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
+    assert(log.some(u => u.endsWith('/us/29607')), 'default zip 29607 runs with no ?zip= and nothing remembered');
+    assert.strictEqual(await pg.inputValue('#zip'), '29607');
+    ok('no ride file: message; default zip code is 29607');
+    await pg.fill('#zip', '123'); await pg.click('#findBtn');
+    assert(/5-digit/.test(await pg.innerText('#srcSteps')));
+    ok('bad zip code message');
     await pg.close();
   }
 
@@ -136,147 +155,27 @@ async function open(browser, mode, url) {
     await pg.close();
   }
 
-  // 5. Served over HTTP with a trail index next to the page: the index is used and Overpass is not called.
+  // 4. Elevation rate limit: the first elevation-gain call answers "limit exceeded"; the page waits and retries.
   {
-    const http = require('http'), os = require('os');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twm-'));
-    fs.mkdirSync(path.join(dir, 'dist'), { recursive: true }); fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'dist', 'index.html'));
-    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements, tiles = {};
-    els.forEach((e, i) => { e.len = 400 * (i + 1); e.up = 10 * i; e.down = 5 * i; e.el5 = [789, 787, 780, 795, 803]; const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
-    fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
-    // Town points: real coordinates of town centers (approximate, rounded), state as in the index format.
-    const places = [{ name: 'Brevard', st: 'NC', kind: 'town', lat: 35.2334, lon: -82.7343 }, { name: 'Travelers Rest', st: 'SC', kind: 'city', lat: 34.9676, lon: -82.4434 },
-      { name: 'Asheville', st: 'NC', kind: 'city', lat: 35.5951, lon: -82.5515 }];
-    places.forEach(p => { const k = Math.floor(p.lat) + '_' + Math.floor(p.lon); tiles[k] = tiles[k] || []; });
-    Object.keys(tiles).forEach(k => fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: places.filter(p => Math.floor(p.lat) + '_' + Math.floor(p.lon) === k) })));
-    const counts = {}; Object.keys(tiles).forEach(k => counts[k] = tiles[k].length);
-    fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [34.9, -84.4, 36.6, -75.4] }], tiles: counts }));
-    // Made-up ride areas in the format scripts/my_rides.py writes: one near Brevard, one 300 miles away.
-    fs.writeFileSync(path.join(dir, 'data', 'my_rides.json'), JSON.stringify({ areas: [
-      { id: 'a', name: 'Test Loop', rating: 2, notes: 'test note', lat: 35.2, lon: -82.7, rides: 3, last: '2026-11-11', typicalMi: 4.2, longestMi: 6.1, track: [[35.2, -82.7], [35.201, -82.701], [35.202, -82.7]] },
-      { id: 'b', name: 'Far Away', rating: null, lat: 38, lon: -78, rides: 1, typicalMi: 2, track: [] }] }));
-    const srv = http.createServer((req, res) => {
-      const f = path.join(dir, decodeURIComponent(req.url.split('?')[0]));
-      if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'application/json' }); fs.createReadStream(f).pipe(res);
-    }).listen(0);
-    const port = srv.address().port;
-    const pg = await b.newPage(); const log = [];
-    await pg.route('**/*', r => r.request().url().startsWith('http://localhost') ? r.continue() : router('ok', log)(r));
-    await pg.goto('http://localhost:' + port + '/dist/index.html?zip=28712');
-    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
-    const steps = await pg.innerText('#srcSteps');
-    assert(/trail index built 2026-12-05/.test(steps), steps);
-    assert(/outside the indexed states/.test(steps), 'circle reaches south of the test index box');
-    assert.strictEqual(log.filter(u => u.includes('interpreter')).length, 0);
-    // Default filters: 60 mi, 1 to 20 mi long, 0 to 2000 ft. Test segments are 400 m x n long, so the shortest drop out.
-    assert.deepStrictEqual(await pg.$$eval('#distMax,#lenMin,#lenMax,#climbMin,#climbMax', els => els.map(e => e.value)), ['60', '1', '20', '0', '2000']);
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 17, 'index trails plus your ride area');
-    assert(/1 of your 2 ride areas are within 60 miles/.test(steps), steps);
-    const mineRow = await pg.locator('#trailTable tbody tr.mine').innerText();
-    assert(/Test Loop/.test(mineRow) && /3 rides, last 2026-11-11/.test(mineRow) && /4\.2 mi/.test(mineRow) && /your rating/.test(mineRow), mineRow);
-    await pg.locator('#lvFilter input[value="2"]').uncheck();
-    assert.strictEqual(await pg.locator('#trailTable tbody tr.mine').count(), 1, 'your ride area ignores the rating filter');
-    await pg.locator('#mineAlways').uncheck();
-    assert.strictEqual(await pg.locator('#trailTable tbody tr.mine').count(), 0, 'unless that box is cleared');
-    await pg.click('#filterReset');
-    await pg.fill('#lenMin', '');
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 19);
-    ok('trail index next to the page is used instead of Overpass; default filters');
-    // Length column, separate distance column, and filters.
-    assert.strictEqual(await pg.innerText('#distHead'), 'DISTANCE FROM 28712');
-    const lens = await pg.$$eval('#trailTable tbody tr td:nth-child(4)', tds => tds.map(td => td.innerText));
-    assert(lens.every(x => / mi$/.test(x)), lens.join('|'));
-    const rowsFor = () => pg.locator('#trailTable tbody tr').count();
-    const all = await rowsFor();
-    await pg.locator('#lvFilter input[value="2"]').uncheck();
-    const noBlue = await rowsFor(); assert(noBlue < all);
-    assert(!(await pg.innerText('#trailTable')).match(/\tBlue\t/));
-    await pg.locator('#lvFilter input[value="2"]').check();
-    await pg.fill('#lenMin', '5');
-    const longOnes = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
-    assert(longOnes.length < all && longOnes.every(x => x >= 5), longOnes.join(','));
-    await pg.fill('#lenMin', ''); await pg.fill('#lenMax', '1');
-    const shortOnes = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(4)', tds => tds.map(td => parseFloat(td.innerText)));
-    assert(shortOnes.length > 0 && shortOnes.every(x => x <= 1), shortOnes.join(','));
-    assert(/Showing \d+ of 20 trails/.test(await pg.innerText('#areaSummary')));
-    ok('trail length column, distance column and rating/length filters');
-    await pg.fill('#lenMax', '');
-    const towns = await pg.$$eval('#trailTable tbody tr td:nth-child(2)', tds => tds.map(td => td.innerText.split('\n')[0]));
-    assert(towns.includes('Brevard, NC') && towns.includes('Travelers Rest, SC'), towns.join('|'));
-    assert(/near (Brevard|Asheville|Travelers Rest), (NC|SC)/.test(await pg.innerText('#vWhere')), await pg.innerText('#vWhere'));
-    ok('town and state column from the index');
-    // Elevation gain and terrain come from the index (up/down/el5), so no elevation calls are needed.
-    const climbs = await pg.$$eval('#trailTable tbody tr:not(.mine) td:nth-child(5)', tds => tds.map(td => td.innerText));
-    assert(climbs.every(x => / ft$/.test(x)), climbs.join('|'));
-    // Elevation calls: the detail view, plus slope and elevation gain for your ride area (not in the index).
-    assert.strictEqual(log.filter(u => u.includes('/v1/elevation')).length, 3, 'elevation calls: ' + log.filter(u => u.includes('/v1/elevation')).length);
-    assert(/20 trails \(19 from the trail index, 1 from the Open-Meteo elevation service; Copernicus/.test(await pg.innerText('#srcSteps')), await pg.innerText('#srcSteps'));
-    assert(/ ft\non your longest ride/.test(await pg.locator('#trailTable tbody tr.mine td:nth-child(5)').innerText()));
-    await pg.locator('#mineAlways').uncheck();
-    await pg.fill('#climbMin', '1000000');
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 0);
-    assert(/No trails match the filters/.test(await pg.innerText('#areaSummary')));
-    await pg.locator('#mineAlways').check();
-    await pg.fill('#climbMin', ''); await pg.fill('#distMax', '5');
-    const d = await pg.$$eval('#trailTable tbody tr td:nth-child(6)', tds => tds.map(td => parseFloat(td.innerText)));
-    assert(d.length > 0 && d.every(x => x <= 5), d.join(','));
-    await pg.fill('#distMax', '');
-    const box = await pg.$eval('#filterSec', el => el.getBoundingClientRect().bottom), tbl = await pg.$eval('#trailWrap', el => el.getBoundingClientRect().top);
-    assert(box < tbl, 'filter section sits above the table');
-    ok('elevation gain column and distance / elevation gain filters');
-    await pg.click('#filterReset');
-    assert.deepStrictEqual(await pg.$$eval('#distMax,#lenMin,#lenMax,#climbMin,#climbMax', els => els.map(e => e.value)), ['60', '1', '20', '0', '2000']);
-    ok('reset filters to defaults');
-    await pg.close(); srv.close();
-  }
-
-  // 6. Elevation rate limit: the first climb call answers "limit exceeded"; the page waits and retries.
-  {
+    const s2 = serve();
     const pg = await b.newPage(); const log = []; let limited = 0;
     const base = router('ok', log);
     await pg.route('**/*', r => {
       const u = r.request().url();
-      if (u.includes('/v1/elevation') && new URL(u).searchParams.get('latitude').split(',').length !== 5 && limited++ === 0)
+      if (u.startsWith('http://localhost')) return r.continue();
+      if (u.includes('/v1/elevation') && new URL(u).searchParams.get('latitude').split(',').length > 5 && limited++ === 0)
         return r.fulfill({ status: 429, body: '{"error":true,"reason":"Minutely API request limit exceeded. Please try again in one minute."}', contentType: 'application/json' });
       return base(r);
     });
     await pg.addInitScript(() => { Object.defineProperty(window, 'TrailLive', { configurable: true, set(v) { v.retryMs = 200; v.gapMs = 0; Object.defineProperty(window, 'TrailLive', { value: v, writable: true }); } }); });
-    const http = require('http');
-    // Serve the page with a trail index that has sample points, so climb calls happen.
-    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'twm-'));
-    fs.mkdirSync(path.join(dir, 'dist'), { recursive: true }); fs.copyFileSync(path.join(__dirname, '..', 'dist', 'index.html'), path.join(dir, 'dist', 'index.html'));
-    const els = JSON.parse(FX('overpass_subset_brevard.json')).elements.map(e => Object.assign(e, { len: 2000, pts: [[e.center.lat, e.center.lon], [e.center.lat + 0.001, e.center.lon]] })), tiles = {};
-    els.forEach(e => { const k = Math.floor(e.center.lat) + '_' + Math.floor(e.center.lon); (tiles[k] = tiles[k] || []).push(e); });
-    fs.mkdirSync(path.join(dir, 'data', 'trails'), { recursive: true });
-    const counts = {}; Object.keys(tiles).forEach(k => { counts[k] = tiles[k].length; fs.writeFileSync(path.join(dir, 'data', 'trails', k + '.json'), JSON.stringify({ elements: tiles[k], places: [] })); });
-    fs.writeFileSync(path.join(dir, 'data', 'trails', 'index.json'), JSON.stringify({ built: '2026-12-05T00:00:00Z', covered: [{ name: 'north-carolina', bbox: [33, -85, 37, -75] }], tiles: counts }));
-    const srv = http.createServer((req, res) => { const f = path.join(dir, req.url.split('?')[0]); if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); } res.writeHead(200); fs.createReadStream(f).pipe(res); }).listen(0);
-    await pg.route('http://localhost:*/**', r => r.continue());
-    await pg.goto('http://localhost:' + srv.address().port + '/dist/index.html?zip=28712');
-    await pg.waitForFunction(() => document.querySelector('#trailTable tbody') && /Showing/.test(document.getElementById('areaSummary').innerText), null, { timeout: 20000 });
-    await pg.fill('#lenMin', '');
+    await pg.goto(s2.url + '?zip=28712');
+    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
     await pg.waitForFunction(() => !/loading|waiting/.test(document.getElementById('trailTable').innerText), null, { timeout: 15000 });
-    assert.strictEqual(await pg.locator('#trailTable tbody tr').count(), 18);
     const climbs = await pg.$$eval('#trailTable tbody tr td:nth-child(5)', tds => tds.map(td => td.innerText));
     assert(limited >= 2, 'limit hit ' + limited);
-    assert.strictEqual(climbs.filter(x => / ft$/.test(x)).length, 15, climbs.join('|'));
-    assert.strictEqual(climbs.filter(x => /not looked up/.test(x)).length, 3);
-    ok('trails without index elevation: nearest 15 looked up, waits and retries on the rate limit');
-    await pg.close(); srv.close();
-  }
-
-  // 4. Bad zip code.
-  {
-    const { pg, log } = await open(b, 'ok', '');
-    await pg.waitForSelector('#trailTable tbody tr', { timeout: 20000 });
-    assert(log.some(u => u.endsWith('/us/29607')), 'default zip 29607 runs with no ?zip= and nothing remembered');
-    assert.strictEqual(await pg.inputValue('#zip'), '29607');
-    ok('default zip code is 29607');
-    await pg.fill('#zip', '123'); await pg.click('#findBtn');
-    assert(/5-digit/.test(await pg.innerText('#srcSteps')));
-    ok('bad zip code message');
-    await pg.close();
+    assert.strictEqual(climbs.filter(x => / ft\n/.test(x)).length, 2, climbs.join('|'));
+    ok('elevation gain waits and retries on the rate limit');
+    await pg.close(); s2.close();
   }
   await b.close();
   console.log(n, 'browser tests passed');

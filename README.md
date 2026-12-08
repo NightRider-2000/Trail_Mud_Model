@@ -1,11 +1,14 @@
 # Trail Mud Model
 
-A single web page that estimates when mountain bike trails are dry enough to ride without rutting them. Enter a US zip code and it finds mountain bike trails rated green or harder within 60 miles, pulls past and forecast weather, the USDA soil survey and terrain slope for each trail, and runs a soil water model to say how wet the tread is now and when it should be ready.
+A single web page that estimates when mountain bike trails are dry enough to ride without rutting them. Since 2026-12-08 it lists only **your recorded ride areas** (from your MTB_DAQ logger files, see [Your own rides](#your-own-rides)); for each it pulls past and forecast weather, measured rain from airport gauges, the USDA soil survey and terrain slope, and runs a soil water model to say how wet the tread is now and when it should be ready.
+
+The earlier OpenStreetMap trail search (find rated trails within 60 miles of a zip code, with filters) was removed from the page at Sam's request because his own rides are what matter. Its code is still in `src/area.js` and `src/live.js`, and the weekly trail index is still built, because the page reads town names from it. The sections below that describe the trail search, filters and OpenStreetMap ratings describe that earlier mode.
 
 It is a heuristic model checked against published wait-time rules of thumb. It is **not** a measurement of any real trail, and its typical miss is about a factor of 1.6 (see [Accuracy and known failures](#accuracy-and-known-failures)).
 
 - Page: `dist/index.html` (one self-contained file). To run it from your own computer, double-click `start.command` (Mac). It can also be hosted with GitHub Pages (see [Hosting](#hosting)).
-- It runs automatically on load: for the zip code in the address (`?zip=28712`), otherwise the last zip code you searched, otherwise the default 29607 (Greenville SC). The default is `DEFAULT_ZIP` in `src/template.html`.
+- It runs automatically on load. The zip code (default 29607, Greenville SC; `?zip=28712` in the address, or the last one you entered) only sets where the "Distance from" field is measured from. The default is `DEFAULT_ZIP` in `src/template.html`.
+- It needs `data/my_rides.json`, which `start.command` builds from `~/Documents/MTB_DAQ`. Opened any other way (plain file, GitHub Pages) it says no recorded rides were found.
 
 ## Contents
 
@@ -27,8 +30,8 @@ It is a heuristic model checked against published wait-time rules of thumb. It i
 
 ## How to use it
 
-1. Type a 5-digit zip code and press **Find trails**. Options: distance (15, 30 or 60 miles), tree cover (one setting for every trail, because no public source gives canopy per trail), and whether to also fetch unrated bike trails and unnamed segments.
-2. **Filter trails** (its own box just above the table) changes the table immediately without downloading again, and is remembered: trail rating (white, green, blue, black, double black, no rating; default everything except white), distance from the zip code (within N miles), trail length (at least / at most, miles), elevation gain (at least / at most, feet), and whether to keep trails whose length or elevation gain is unknown. Defaults: green to double black, within 60 miles, 1 to 20 miles long, 0 to 2,000 ft of elevation gain, unknowns kept. **Reset filters to defaults** puts them back. The line above the table says how many trails pass the filters out of how many were found.
+1. Start the page with `start.command`. Every ride area in `data/my_rides.json` is listed; there is no search radius and no filtering. **Update** reruns it (for example after changing the zip code used for distances, or the tree cover setting).
+2. Ratings and notes come from what you type into `data/my_rides.json` (0 white, 1 green, 2 blue, 3 black, 4 double black).
 3. The status list shows each data source as it loads, with the time it was fetched. A red dot means that source failed, with the reason.
 4. The list shows every trail that passes the filters as a tall card, nearest first, with every field labeled so nothing scrolls sideways. Each card ends with a 10-day chart (3 days back, 7 ahead): daily rain bars in inches (solid for past days, pale for forecast) above a band showing the model's hourly damage risk (green below 0.25, yellow moderate, red high or thawing, blue frozen), with the risk as a black line, a dashed line at now and a green line at the model's ride-ready time. Click a column name in the bar above the cards to sort (for example by **Plan on** to see what dries first, or **Trail length** for the longest). Columns:
    - **Town**: the nearest city, town or village in OpenStreetMap, as "Town, ST". When the town center is 3 miles or more away, the distance is shown under it. In the trail index the state comes from which state's extract the town is in; from the live servers it comes from the town's own state tag, or else is assumed to be the zip code's state (marked "state assumed").

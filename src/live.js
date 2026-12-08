@@ -298,25 +298,43 @@
     var res = { opts: opts, steps: {} };
     var step = function (k, s, t) { res.steps[k] = { state: s, text: t }; onStep(k, s, t); };
     step('zip', 'run', 'Looking up zip code ' + opts.zip + '…');
+    // Your rides only: every area in data/my_rides.json; town names from the trail index tiles under each ride.
+    function mineOnly(z) {
+      step('mine', 'run', 'Reading your rides (data/my_rides.json)…');
+      return myRides().then(function (a) {
+        res.myRides = a;
+        if (!a || !a.length) throw new Error('No recorded rides found. Start the page with start.command so it can read data/my_rides.json from your MTB_DAQ recordings.');
+        opts.radiusMi = 100000;
+        step('mine', 'ok', a.length + ' ride areas from your MTB_DAQ recordings (data/my_rides.json).');
+        var seen = {}, jobs = [];
+        a.forEach(function (r) {
+          if (typeof r.lat !== 'number') return;
+          var k = Math.floor(r.lat) + '_' + Math.floor(r.lon);
+          if (!seen[k]) { seen[k] = 1; jobs.push(indexTrails(r.lat, r.lon, 1).then(function (x) { return x.places; }, function () { return []; })); }
+        });
+        return Promise.all(jobs).then(function (ps) { var pl = []; ps.forEach(function (p) { pl = pl.concat(p); }); return { mine: true, elements: [], places: pl }; });
+      });
+    }
     return zip(opts.zip).then(function (z) {
       res.origin = z;
       step('zip', 'ok', z.place + ', ' + z.state + ' (' + z.lat.toFixed(3) + ', ' + z.lon.toFixed(3) + ') from Zippopotam.us');
+      if (opts.mineOnly) return mineOnly(z);
       step('trails', 'run', 'Asking OpenStreetMap for trails within ' + opts.radiusMi + ' miles. This can take 10 to 60 seconds…');
       var pm = myRides().then(function (a) { res.myRides = a; });
       return pm.then(function () { return trails(z.lat, z.lon, opts.radiusMi, opts.includeUnrated, function (h, round) {
         step('trails', 'run', 'Getting OpenStreetMap trails within ' + opts.radiusMi + ' miles (' + h + (round ? ', second try' : '') + ')…');
       }, { liveOnly: opts.liveOnly }); });
     }).then(function (ov) {
-      var g = T.groupTrails(ov.elements, res.origin, opts.radiusMi, opts);
+      var g = ov.mine ? { trails: [], dropped: {} } : T.groupTrails(ov.elements, res.origin, opts.radiusMi, opts);
       var mine = T.rideTrails(res.myRides, res.origin, opts.radiusMi);
-      if (res.myRides) step('mine', 'ok', mine.length + ' of your ' + res.myRides.length + ' ride areas are within ' + opts.radiusMi + ' miles (from data/my_rides.json, made from your MTB_DAQ recordings).');
+      if (res.myRides && !ov.mine) step('mine', 'ok', mine.length + ' of your ' + res.myRides.length + ' ride areas are within ' + opts.radiusMi + ' miles (from data/my_rides.json, made from your MTB_DAQ recordings).');
       var osmN = g.trails.length; g.trails = mine.concat(g.trails);
       g.trails.forEach(function (t) { t.town = T.nearestPlace(t.lat, t.lon, ov.places, res.origin.state); });
       res.townSource = ov.places && ov.places.length ? 'ok' : 'none';
       res.dropped = g.dropped; res.totalFound = g.trails.length; res.osmBase = ov.osmBase;
       var max = opts.maxTrails || 300;
       res.trails = g.trails.slice(0, max); res.capped = g.trails.length > max;
-      step('trails', res.trails.length ? 'ok' : 'warn', osmN + ' trails from OpenStreetMap' + (ov.server ? ' (' + ov.server + ')' : '') +
+      if (!ov.mine) step('trails', res.trails.length ? 'ok' : 'warn', osmN + ' trails from OpenStreetMap' + (ov.server ? ' (' + ov.server + ')' : '') +
         (ov.osmBase ? ', map data as of ' + ov.osmBase.replace('T', ' ').replace('Z', ' UTC') : '') + (ov.cached ? ', saved copy from ' + new Date(ov.cached).toLocaleString() : '') +
         (res.capped ? '. Showing the nearest ' + max + '.' : '.') + (ov.edge ? ' Part of the search circle is outside the indexed states, so trails there are missing.' : ''));
       if (!res.trails.length) return res;

@@ -18,6 +18,10 @@ The page now fetches everything itself. `README.md` is the full description of h
 - Real responses are in `tests/fixtures/` (see its README). Tests: `node tests/test_area.js`, `node tests/browser_test.js` (Playwright for Node; the Python `itest.py` and `shot.py` are the old paste-version scripts).
 - The model physics and `CAL` were not changed. `buildCfg` now takes an optional `st.slope` (degrees) from terrain; the default stays 12. `parseOpenMeteo` takes optional `{back, span}`.
 
+## Mode since 2026-12-08
+
+The page lists only Sam's recorded ride areas (`data/my_rides.json`, git-ignored, built by `scripts/my_rides.py` from ~/Documents/MTB_DAQ). The OpenStreetMap trail search and filters were removed from the page (`opts.mineOnly` in `TrailLive.findTrails`); their code and the weekly index remain (the index supplies town names). Sam's local clone is updated by git bundle, not pull; see project memory.
+
 ## Files
 
 - `src/model.js`: the physics (global `TrailModel`). Do not change without the rules below.
